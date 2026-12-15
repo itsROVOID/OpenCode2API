@@ -1,0 +1,297 @@
+import type { Protocol } from "../types/config.js";
+import { isPlainObject, sliceAt, stringAt } from "../protocol/json-util.js";
+import type { ModelMetadata } from "./catalog-types.js";
+
+export type { ModelMetadata };
+
+export interface DiscoveredModelInfo {
+  id: string;
+  metadata: ModelMetadata;
+  protocol?: Protocol | undefined;
+  ownedBy?: string | undefined;
+}
+
+export interface DiscoveredModelsResult {
+  models: DiscoveredModelInfo[];
+  ids: string[];
+}
+
+// normalizeModalities maps MIME types and aliases to canonical modality names.
+export function normalizeModalities(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return ["text"];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    const lower = item.trim().toLowerCase();
+    if (lower === "") {
+      continue;
+    }
+    let canonical = lower;
+    if (
+      lower.startsWith("image/") ||
+      lower === "vision" ||
+      lower === "image" ||
+      lower === "images"
+    ) {
+      canonical = "image";
+    } else if (lower.startsWith("audio/") || lower === "audio") {
+      canonical = "audio";
+    } else if (lower.startsWith("video/") || lower === "video") {
+      canonical = "video";
+    } else if (lower === "application/pdf" || lower === "pdf") {
+      canonical = "pdf";
+    } else if (lower === "text" || lower === "txt") {
+      canonical = "text";
+    } else if (lower === "file" || lower === "document") {
+      canonical = "file";
+    }
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      result.push(canonical);
+    }
+  }
+  if (!seen.has("text")) {
+    result.unshift("text");
+  }
+  return result;
+}
+
+// parseMetadata reads the capability and limit fields of one model in OpenCode
+// or Kilo schema.
+export function parseMetadata(model: Record<string, unknown>): ModelMetadata {
+  const limit = model["limit"];
+  const modalities = model["modalities"];
+  const architecture = model["architecture"];
+  const topProvider = model["top_provider"];
+  const capabilities = model["capabilities"];
+  const supportedParams = Array.isArray(model["supported_parameters"])
+    ? (model["supported_parameters"] as unknown[])
+    : [];
+
+  const parsed: ModelMetadata = {
+    contextWindow: 0,
+    maxInput: 0,
+    maxOutput: 0,
+    reasoning: false,
+    toolCall: false,
+    structuredOutput: false,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+  };
+
+  // Limit parsing
+  if (isPlainObject(limit)) {
+    parsed.contextWindow = intOrZero(limit["context"]);
+    parsed.maxInput = intOrZero(limit["input"]);
+    parsed.maxOutput = intOrZero(limit["output"]);
+  }
+  if (parsed.contextWindow === 0) {
+    parsed.contextWindow =
+      intOrZero(model["context_length"]) ||
+      intOrZero(model["context_window"]) ||
+      (isPlainObject(topProvider) ? intOrZero(topProvider["context_length"]) : 0);
+  }
+  if (parsed.maxOutput === 0) {
+    parsed.maxOutput =
+      intOrZero(model["max_output"]) ||
+      intOrZero(model["max_completion_tokens"]) ||
+      (isPlainObject(topProvider)
+        ? intOrZero(topProvider["max_completion_tokens"])
+        : 0);
+  }
+  if (parsed.maxInput === 0 && parsed.contextWindow > 0 && parsed.maxOutput > 0) {
+    parsed.maxInput = Math.max(0, parsed.contextWindow - parsed.maxOutput);
+  }
+
+  // Modalities parsing
+  if (isPlainObject(modalities)) {
+    parsed.inputModalities = normalizeModalities(modalities["input"]);
+    parsed.outputModalities = normalizeModalities(modalities["output"]);
+  } else if (isPlainObject(architecture)) {
+    parsed.inputModalities = normalizeModalities(architecture["input_modalities"]);
+    parsed.outputModalities = normalizeModalities(architecture["output_modalities"]);
+  } else if (Array.isArray(model["input_modalities"])) {
+    parsed.inputModalities = normalizeModalities(model["input_modalities"]);
+  }
+
+  // Capabilities parsing
+  const hasToolParam = supportedParams.some((p) => p === "tools" || p === "tool_choice");
+  const hasReasoningParam = supportedParams.some((p) => p === "reasoning" || p === "include_reasoning");
+  const hasStructuredParam = supportedParams.some((p) => p === "structured_outputs" || p === "response_format");
+
+  const toolsSupported =
+    isPlainObject(capabilities) &&
+    isPlainObject(capabilities["tools"]) &&
+    capabilities["tools"]["supported"] === true;
+  const reasoningSupported =
+    isPlainObject(capabilities) &&
+    isPlainObject(capabilities["reasoning"]) &&
+    capabilities["reasoning"]["supported"] === true;
+  const structuredSupported =
+    isPlainObject(capabilities) && capabilities["structured_output"] === true;
+
+  parsed.toolCall = model["tool_call"] === true || toolsSupported || hasToolParam;
+  parsed.reasoning = model["reasoning"] === true || reasoningSupported || hasReasoningParam;
+  parsed.structuredOutput =
+    model["structured_output"] === true || structuredSupported || hasStructuredParam;
+
+  return parsed;
+}
+
+// detectProtocolFromModel inspects model api/endpoints and returns its native protocol.
+export function detectProtocolFromModel(
+  model: Record<string, unknown>,
+): Protocol | undefined {
+  const api = model["api"];
+  if (isPlainObject(api)) {
+    if (isPlainObject(api["chat-completions"]) || isPlainObject(api["chat"])) return "chat";
+    if (isPlainObject(api["responses"])) return "responses";
+    if (isPlainObject(api["messages"])) return "anthropic";
+    if (isPlainObject(api["systemone"])) return "systemone";
+  }
+  const typeStr = stringAt(model, "type").toLowerCase();
+  if (typeStr === "chat") return "chat";
+  if (typeStr === "responses") return "responses";
+  if (typeStr === "messages") return "anthropic";
+  if (typeStr === "systemone") return "systemone";
+  return undefined;
+}
+
+// parseModelsWithMetadata reads a /v1/models response from OpenCode or Kilo
+// into rich per-model descriptors.
+export function parseModelsWithMetadata(
+  body: string,
+  source: "opencode" | "kilo" | "auto" = "auto",
+): DiscoveredModelsResult {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body) as unknown;
+  } catch {
+    throw new Error("models endpoint returned invalid JSON");
+  }
+  const models: DiscoveredModelInfo[] = [];
+  const ids: string[] = [];
+
+  for (const raw of sliceAt(payload, "data")) {
+    if (!isPlainObject(raw)) {
+      continue;
+    }
+    const id = stringAt(raw, "id");
+    if (id === "") {
+      continue;
+    }
+    ids.push(id);
+    const metadata = parseMetadata(raw);
+    const protocol = detectProtocolFromModel(raw);
+    const ownedBy =
+      stringAt(raw, "owned_by") ||
+      (source === "kilo" || id.includes("/") ? "kilo" : "opencode");
+    models.push({ id, metadata, protocol, ownedBy });
+  }
+
+  return { models, ids };
+}
+
+// formatModelEntry creates a rich OpenAI/OpenCode model descriptor carrying
+// detected context window, limits, input/output modalities, and capabilities.
+export function formatModelEntry(
+  id: string,
+  metadata: ModelMetadata,
+  protocol: Protocol = "chat",
+  ownedBy = "opencode",
+  created: number = Math.floor(Date.now() / 1000),
+): Record<string, unknown> {
+  const inputModalities =
+    metadata.inputModalities.length > 0 ? metadata.inputModalities : ["text"];
+  const outputModalities =
+    metadata.outputModalities.length > 0 ? metadata.outputModalities : ["text"];
+  const hasVision = inputModalities.includes("image");
+  const hasAudio = inputModalities.includes("audio");
+  const hasVideo = inputModalities.includes("video");
+  const hasPdf = inputModalities.includes("pdf");
+  const hasAttachment = hasVision || hasAudio || hasVideo || hasPdf;
+
+  const entry: Record<string, unknown> = {
+    id,
+    object: "model",
+    created,
+    owned_by: ownedBy,
+  };
+
+  if (metadata.contextWindow > 0) {
+    entry["context_window"] = metadata.contextWindow;
+    entry["context_length"] = metadata.contextWindow;
+  }
+  if (metadata.maxInput > 0) entry["max_input"] = metadata.maxInput;
+  if (metadata.maxOutput > 0) {
+    entry["max_output"] = metadata.maxOutput;
+    entry["max_completion_tokens"] = metadata.maxOutput;
+  }
+
+  entry["limit"] = {
+    context: metadata.contextWindow,
+    input: metadata.maxInput,
+    output: metadata.maxOutput,
+  };
+
+  entry["modalities"] = {
+    input: inputModalities,
+    output: outputModalities,
+  };
+  entry["input_modalities"] = inputModalities;
+  entry["output_modalities"] = outputModalities;
+
+  entry["architecture"] = {
+    modality: `${inputModalities.join("+")}->${outputModalities.join("+")}`,
+    input_modalities: inputModalities,
+    output_modalities: outputModalities,
+    tokenizer: "Other",
+  };
+
+  const capabilitiesObj: Record<string, unknown> = {
+    tools: { supported: metadata.toolCall },
+    reasoning: { supported: metadata.reasoning },
+    structured_output: metadata.structuredOutput,
+    temperature: true,
+    attachment: hasAttachment,
+    input: {
+      text: true,
+      image: hasVision,
+      audio: hasAudio,
+      video: hasVideo,
+      pdf: hasPdf,
+    },
+  };
+  entry["capabilities"] = capabilitiesObj;
+
+  if (metadata.reasoning) {
+    entry["reasoning"] = true;
+    entry["supports_reasoning"] = true;
+    entry["reasoning_efforts"] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  }
+  if (metadata.toolCall) entry["tool_call"] = true;
+  if (metadata.structuredOutput) entry["structured_output"] = true;
+  if (hasVision) {
+    entry["vision"] = true;
+    entry["supports_images"] = true;
+  }
+  if (hasAttachment) entry["attachment"] = true;
+
+  entry["native_protocol"] = protocol;
+  entry["supported_endpoints"] = [
+    "/v1/chat/completions",
+    "/v1/responses",
+    "/v1/messages",
+  ];
+
+  return entry;
+}
+
+function intOrZero(value: unknown): number {
+  return typeof value === "number" ? Math.trunc(value) : 0;
+}

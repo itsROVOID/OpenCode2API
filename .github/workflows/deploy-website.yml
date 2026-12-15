@@ -1,0 +1,76 @@
+name: Deploy Website to GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - "website/**"
+      - "src/website/**"
+      - "scripts/build-website.ts"
+      - ".github/workflows/deploy-website.yml"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check trigger condition
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Evaluate trigger criteria
+        id: check
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Check paths or explicit commit flags [deploy-website], [website], [pages], [release]
+          if [[ "$COMMIT_MSG" == *"[deploy-website]"* || "$COMMIT_MSG" == *"[website]"* || "$COMMIT_MSG" == *"[pages]"* || "$COMMIT_MSG" == *"[release]"* || "$EVENT_NAME" == "push" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Commit does not match deployment criteria. Skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    name: Build & Deploy Website
+    needs: [check]
+    if: needs.check.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build public website bundle
+        run: npm run build:website
+
+      - name: Deploy to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./website
+          keep_files: false
+          cname: opencode2api.rovoid.tech

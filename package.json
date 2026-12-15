@@ -1,0 +1,54 @@
+{
+  "name": "opencode2api-proxy",
+  "version": "1.2.2",
+  "description": "OpenCode Zen/Go to OpenAI, Anthropic and Responses API proxy router with a built-in control WebUI",
+  "type": "module",
+  "main": "./dist/cli.js",
+  "bin": {
+    "opencode2api-proxy": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "worker",
+    "config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/**/*.test.ts",
+    "build": "tsx scripts/build.ts",
+    "build:website": "tsx scripts/build-website.ts",
+    "preview": "tsx scripts/serve-preview.ts",
+    "verify:worker": "tsx scripts/verify-worker.ts",
+    "build:release": "tsx scripts/build-release.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build && npm run verify:worker",
+    "start": "tsx src/cli/index.ts start"
+  },
+  "keywords": [
+    "opencode",
+    "openai",
+    "anthropic",
+    "openai-compatible",
+    "router",
+    "proxy",
+    "cloudflare-workers",
+    "reverse-proxy"
+  ],
+  "author": "IMROVOID",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IMROVOID/OpenCode2API.git"
+  },
+  "bugs": {
+    "url": "https://github.com/IMROVOID/OpenCode2API/issues"
+  },
+  "homepage": "https://github.com/IMROVOID/OpenCode2API#readme",
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

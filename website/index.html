@@ -1,0 +1,4283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#09090b">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="index, follow">
+<meta name="author" content="ROVOID">
+<meta name="description" content="Free OpenAI, Anthropic, and Responses API proxy gateway for OpenCode Zen & Go models. Connect OpenCode to Cursor, Claude Code, Cline, Roo Code, and OpenWebUI in under two minutes with automated failover and built-in WebUI.">
+<meta name="keywords" content="opencode2api, opencode, cursor, claude code, cline, roo code, openwebui, openai proxy, anthropic proxy, llm gateway, opencode zen, opencode go, api router, reverse proxy, cloudflare worker, free coding ai, deepseek, qwen, glm, kimi">
+
+<!-- Icons & PWA -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M 16.713 140.619 A 112 112 0 0 1 125.392 16.030 L 107.759 98.989 A 52.557 52.557 0 0 1 56.350 140.619 Z M 137.676 16.419 A 112 112 0 0 1 239.287 140.619 L 153.837 140.619 A 34.464 34.464 0 0 1 120.125 98.989 Z M 80.076 229.229 A 112 112 0 0 1 18.761 152.715 L 53.779 152.715 A 34.464 34.464 0 0 1 87.491 194.345 Z M 237.239 152.715 A 112 112 0 0 1 91.455 233.870 L 99.857 194.345 A 52.557 52.557 0 0 1 151.266 152.715 Z' fill='%23FFFFFF' fill-rule='evenodd'/%3E%3C/svg%3E">
+<link rel="alternate icon" href="/favicon.ico">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="canonical" href="./">
+
+<!-- Open Graph / Facebook -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OpenCode2API">
+<meta property="og:title" content="OpenCode2API — Universal OpenCode AI Gateway">
+<meta property="og:description" content="Free OpenAI, Anthropic, and Responses API proxy gateway for OpenCode Zen & Go models. Connect OpenCode to Cursor, Claude Code, Cline, Roo Code, and OpenWebUI in under two minutes with automated failover and built-in WebUI.">
+<meta property="og:image" content="/og-image.png">
+<meta property="og:image:secure_url" content="/og-image.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="OpenCode2API — Universal OpenCode AI Gateway">
+<meta property="og:locale" content="en_US">
+
+<!-- Twitter -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="OpenCode2API — Universal OpenCode AI Gateway">
+<meta name="twitter:description" content="Free OpenAI, Anthropic, and Responses API proxy gateway for OpenCode Zen & Go models. Connect OpenCode to Cursor, Claude Code, Cline, Roo Code, and OpenWebUI in under two minutes with automated failover and built-in WebUI.">
+<meta name="twitter:image" content="/og-image.png">
+<meta name="twitter:image:alt" content="OpenCode2API — Universal OpenCode AI Gateway">
+
+<!-- JSON-LD Structured Metadata -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "OpenCode2API",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, Linux, macOS, Cloudflare Workers, Docker",
+  "description": "Universal OpenAI, Responses and Anthropic compatible API proxy router for OpenCode Zen and Go models. Fast, resilient edge discovery and full protocol translation.",
+  "softwareVersion": "1.2.0",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "ROVOID",
+    "url": "https://rovoid.tech"
+  }
+}
+</script>
+<title>OpenCode2API — Universal OpenCode AI Gateway</title>
+<script>
+(function(){
+  try {
+    var p = localStorage.getItem("opencode_theme_preference") || "system";
+    var m = p === "dark" || p === "light" ? p : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", m);
+    document.documentElement.setAttribute("data-theme-preference", p);
+  } catch (e) {}
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+
+:root {
+  color-scheme: light dark;
+}
+
+:root,
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Theme Colors (Dark Mode) */
+  --accent: oklch(96.19% 0.0000 0.00);
+  --accent-hover: oklch(90.00% 0.0000 0.00);
+  --accent-foreground: oklch(15.00% 0.0000 0.00);
+  --background: oklch(12.00% 0.0000 0.00);
+  --border: oklch(28.00% 0.0000 0.00);
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --danger-foreground: #ffffff;
+  --default: oklch(27.40% 0.0000 0.00);
+  --default-foreground: oklch(99.11% 0 0);
+  --field-background: oklch(21.03% 0.0000 0.00);
+  --field-border: transparent;
+  --field-foreground: oklch(99.11% 0.0000 0.00);
+  --field-placeholder: oklch(70.50% 0.0000 0.00);
+  --focus: oklch(96.19% 0.0000 0.00);
+  --foreground: oklch(99.11% 0.0000 0.00);
+  --muted: oklch(70.50% 0.0000 0.00);
+  --overlay: oklch(21.03% 0.0000 0.00);
+  --overlay-foreground: oklch(99.11% 0 0);
+  --scrollbar: oklch(70.50% 0.0000 0.00);
+  --segment: oklch(39.64% 0.0000 0.00);
+  --segment-foreground: oklch(99.11% 0 0);
+  --separator: oklch(25.00% 0.0000 0.00);
+  --success: oklch(73.29% 0.1935 120.35);
+  --success-foreground: oklch(21.03% 0.0059 120.35);
+  --surface: oklch(21.03% 0.0000 0.00);
+  --surface-foreground: oklch(99.11% 0.0000 0.00);
+  --surface-secondary: oklch(25.70% 0.0000 0.00);
+  --surface-secondary-foreground: oklch(99.11% 0.0000 0.00);
+  --surface-tertiary: oklch(27.21% 0.0000 0.00);
+  --surface-tertiary-foreground: oklch(99.11% 0.0000 0.00);
+  --warning: oklch(82.03% 0.1388 45.88);
+  --warning-foreground: oklch(21.03% 0.0059 45.88);
+  --backdrop: rgba(0, 0, 0, 0.75);
+
+  /* Border Radius */
+  --radius: 1rem;
+  --field-radius: 0.75rem;
+  --disabled-opacity: 0.5;
+
+  /* Backwards-compatibility aliases */
+  --bg: var(--background);
+  --bg-subtle: var(--surface-secondary);
+  --surface-2: var(--surface-secondary);
+  --text-1: var(--foreground);
+  --text-2: var(--muted);
+  --text-3: color-mix(in srgb, var(--muted) 65%, transparent);
+  --border-1: var(--border);
+  --border-2: var(--separator);
+  --inverse-bg: var(--accent);
+  --inverse-text: var(--accent-foreground);
+  --inverse-hover: var(--accent-hover);
+  --focus-ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  --ok: var(--success);
+  --warn: var(--warning);
+  --warn-bg: color-mix(in srgb, var(--warning) 15%, transparent);
+  --bad: var(--danger);
+  --bad-bg: color-mix(in srgb, var(--danger) 15%, transparent);
+
+  /* Typography, scaling and layout */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 30px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-full: 9999px;
+  --sidebar-w: 240px;
+  --content-max: 1280px;
+}
+
+.light,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Theme Colors (Greyscale Light Mode) */
+  --accent: oklch(0.20 0.0000 0.00);
+  --accent-hover: oklch(0.28 0.0000 0.00);
+  --accent-foreground: oklch(0.99 0.0000 0.00);
+  --background: oklch(0.99 0.0000 0.00);
+  --border: oklch(0.88 0.0000 0.00);
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --danger-foreground: #ffffff;
+  --default: oklch(0.92 0.0000 0.00);
+  --default-foreground: oklch(0.18 0.0000 0.00);
+  --field-background: oklch(0.95 0.0000 0.00);
+  --field-border: oklch(0.86 0.0000 0.00);
+  --field-foreground: oklch(0.15 0.0000 0.00);
+  --field-placeholder: oklch(0.50 0.0000 0.00);
+  --focus: oklch(0.20 0.0000 0.00);
+  --foreground: oklch(0.18 0.0000 0.00);
+  --muted: oklch(0.48 0.0000 0.00);
+  --overlay: oklch(1.00 0.0000 0.00);
+  --overlay-foreground: oklch(0.18 0.0000 0.00);
+  --scrollbar: oklch(0.70 0.0000 0.00);
+  --segment: oklch(0.91 0.0000 0.00);
+  --segment-foreground: oklch(0.18 0.0000 0.00);
+  --separator: oklch(0.90 0.0000 0.00);
+  --success: oklch(62.00% 0.1700 138.00);
+  --success-foreground: #ffffff;
+  --surface: oklch(0.96 0.0000 0.00);
+  --surface-foreground: oklch(0.18 0.0000 0.00);
+  --surface-secondary: oklch(0.93 0.0000 0.00);
+  --surface-secondary-foreground: oklch(0.18 0.0000 0.00);
+  --surface-tertiary: oklch(0.90 0.0000 0.00);
+  --surface-tertiary-foreground: oklch(0.18 0.0000 0.00);
+  --warning: oklch(75.00% 0.1500 55.00);
+  --warning-foreground: oklch(0.20 0.0059 45.88);
+  --backdrop: rgba(0, 0, 0, 0.35);
+
+  /* Backwards-compatibility aliases for Light Mode */
+  --bg: var(--background);
+  --bg-subtle: var(--surface-secondary);
+  --surface-2: var(--surface-secondary);
+  --text-1: var(--foreground);
+  --text-2: var(--muted);
+  --text-3: color-mix(in srgb, var(--muted) 65%, transparent);
+  --border-1: var(--border);
+  --border-2: var(--separator);
+  --inverse-bg: var(--accent);
+  --inverse-text: var(--accent-foreground);
+  --inverse-hover: var(--accent-hover);
+  --focus-ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  --ok: var(--success);
+  --warn: var(--warning);
+  --warn-bg: color-mix(in srgb, var(--warning) 15%, transparent);
+  --bad: var(--danger);
+  --bad-bg: color-mix(in srgb, var(--danger) 15%, transparent);
+}
+
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+::selection { background: var(--grid-text-main) !important; color: var(--grid-bg) !important; }
+::-moz-selection { background: var(--grid-text-main) !important; color: var(--grid-bg) !important; }
+
+html, body {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+a { color: inherit; text-decoration: none; transition: color 0.15s ease; }
+a:hover { color: var(--foreground); }
+
+code, pre, .mono {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.site-main-view {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.hidden,
+.site-main-view.hidden {
+  display: none !important;
+}
+
+.site-footer {
+  position: relative;
+  z-index: 10;
+  border-top: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+  padding: 0;
+  margin: 0;
+  margin-top: auto;
+}
+
+.footer-content {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  font-size: var(--fs-xs);
+  color: var(--grid-text-muted);
+  padding: 20px var(--sp-6);
+}
+
+.footer-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.footer-credit a {
+  color: var(--grid-text-main);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+  transition: opacity 0.15s ease;
+}
+
+.footer-credit a:hover {
+  opacity: 0.8;
+}
+
+.footer-links {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+}
+
+.footer-links a:hover {
+  color: var(--grid-text-main);
+}
+
+a.btn-primary,
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 0px !important;
+  background: var(--grid-text-main);
+  color: var(--grid-bg) !important;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid var(--grid-text-main);
+  cursor: pointer;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+a.btn-primary:hover,
+a.btn-primary:focus,
+a.btn-primary:active,
+.btn-primary:hover {
+  color: var(--grid-bg) !important;
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.btn-primary:active {
+  transform: translateY(1px);
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 0px !important;
+  background: transparent;
+  color: var(--grid-text-main);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid var(--grid-line);
+  cursor: pointer;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.btn-ghost:hover {
+  background: var(--grid-surface-hover);
+  border-color: var(--grid-text-muted);
+}
+
+.btn-ghost:active {
+  transform: translateY(1px);
+}
+
+#toast {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  background: var(--grid-surface);
+  color: var(--grid-text-main);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 10px 16px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  transform: translateY(100px);
+  opacity: 0;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+  z-index: 1000;
+}
+
+#toast.visible {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+
+:root {
+  --grid-line: #3f3f46;
+  --grid-line-dashed: var(--grid-line);
+  --dashed-pattern: repeating-linear-gradient(to bottom, var(--grid-line) 0px, var(--grid-line) 10px, transparent 10px, transparent 24px);
+  --grid-bg: #09090b;
+  --grid-surface: #101014;
+  --grid-surface-hover: #18181c;
+  --grid-text-main: #f5f5f0;
+  --grid-text-muted: #8e8e93;
+}
+
+[data-theme="light"] {
+  --grid-line: #a1a1aa;
+  --grid-line-dashed: #71717a;
+  --dashed-pattern: repeating-linear-gradient(to bottom, var(--grid-line) 0px, var(--grid-line) 10px, transparent 10px, transparent 24px);
+  --grid-bg: #f5f5f7;
+  --grid-surface: #ffffff;
+  --grid-surface-hover: #e4e4e7;
+  --grid-text-main: #09090b;
+  --grid-text-muted: #3f3f46;
+}
+
+.site-grid-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  width: 100%;
+  min-height: 100vh;
+  background: var(--grid-bg);
+  position: relative;
+}
+
+.side-dot-bar {
+  width: 96px;
+  flex-shrink: 0;
+  position: relative;
+  background: var(--grid-bg);
+  align-self: stretch;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.side-dot-bar-left {
+  background-image: var(--dashed-pattern), var(--dashed-pattern);
+  background-size: 1px 100%, 1px 100%;
+  background-repeat: repeat-y, repeat-y;
+  background-position: left top, right top;
+  background-color: var(--grid-bg);
+}
+
+.side-dot-bar-right {
+  background-image: var(--dashed-pattern), var(--dashed-pattern);
+  background-size: 1px 100%, 1px 100%;
+  background-repeat: repeat-y, repeat-y;
+  background-position: left top, right top;
+  background-color: var(--grid-bg);
+}
+
+.dot-grid-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.visible-grid-container {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 1300px;
+  flex-shrink: 1;
+  background-color: var(--grid-bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.visible-grid-container::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--dashed-pattern);
+  z-index: 40;
+  pointer-events: none;
+}
+
+.visible-grid-container::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+  background: var(--dashed-pattern);
+  z-index: 40;
+  pointer-events: none;
+}
+
+/* Connecting gap with center vertical line between sections */
+.connector-gap {
+  position: relative;
+  height: 28px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+}
+
+.connector-line {
+  width: 1px;
+  height: 100%;
+  background: var(--grid-line);
+}
+
+/* Exact corner rounded squares matching reference image */
+.corner-box {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--grid-line);
+  border-radius: 3px;
+  background-color: var(--grid-bg) !important;
+  box-shadow: 0 0 0 1px var(--grid-bg);
+  pointer-events: none;
+  z-index: 1000;
+  box-sizing: border-box;
+}
+
+.corner-box.box-tl { top: 0; left: 0; transform: translate(-50%, -50%); }
+.corner-box.box-tr { top: 0; right: 0; transform: translate(50%, -50%); }
+.corner-box.box-bl { bottom: 0; left: 0; transform: translate(-50%, 50%); }
+.corner-box.box-br { bottom: 0; right: 0; transform: translate(50%, 50%); }
+
+.scroll-section-bar {
+  position: relative;
+  z-index: 20;
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  border-left: none;
+  border-right: none;
+  background: var(--grid-bg);
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scroll-section-bar .ticker-text {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+}
+
+.bottom-hero-grid {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+}
+
+.bottom-hero-col {
+  padding: 26px 28px;
+  border-right: 1px solid var(--grid-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--grid-bg);
+}
+
+.bottom-hero-col:last-child {
+  border-right: none;
+}
+
+.bottom-col-meta {
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+}
+
+.bottom-col-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--grid-text-main);
+  text-transform: uppercase;
+}
+
+.bottom-col-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--grid-text-muted);
+}
+
+@media (max-width: 1540px) {
+  .visible-grid-container {
+    max-width: calc(100vw - 230px);
+  }
+}
+
+@media (max-width: 900px) {
+  .side-dot-bar {
+    width: 60px;
+  }
+  .visible-grid-container {
+    max-width: calc(100vw - 130px);
+  }
+  .bottom-hero-grid {
+    grid-template-columns: 1fr;
+  }
+  .bottom-hero-col {
+    border-right: none;
+    border-bottom: 1px solid var(--grid-line);
+  }
+  .bottom-hero-col:last-child {
+    border-bottom: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .side-dot-bar {
+    display: none;
+  }
+  .visible-grid-container {
+    max-width: 100%;
+    border-left: none;
+    border-right: none;
+  }
+}
+
+
+.header-wrapper-grid {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  width: 100%;
+}
+
+#site-header {
+  position: relative;
+  width: 100%;
+  height: 56px;
+  background: color-mix(in srgb, var(--grid-bg) 85%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--grid-line);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: stretch;
+  padding: 0;
+}
+
+.header-brand-group {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.site-brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 20px;
+  font-family: ui-monospace, monospace;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--grid-text-main);
+  text-decoration: none;
+  cursor: pointer;
+  border-right: 1px solid var(--grid-line);
+  transition: background 0.15s ease;
+}
+
+.site-brand-wrap:hover {
+  background: var(--grid-surface-hover);
+}
+
+.site-brand-logo {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+}
+
+.nav-link {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+  cursor: pointer;
+  padding: 8px 12px;
+  border-radius: 0px !important;
+  transition: all 0.15s ease;
+}
+
+.nav-link:hover, .nav-link.active {
+  color: var(--grid-text-main);
+  background: var(--grid-surface-hover);
+}
+
+.nav-splitter-dot {
+  color: var(--grid-text-muted);
+  font-size: 11px;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.5;
+}
+
+.header-actions {
+  display: flex;
+  align-items: stretch;
+  border-left: 1px solid var(--grid-line);
+}
+
+.github-repo-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  height: 100%;
+  border: none;
+  border-right: 1px solid var(--grid-line);
+  background: transparent;
+  color: var(--grid-text-main);
+  text-decoration: none;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  transition: background 0.15s ease;
+  white-space: nowrap;
+}
+
+.github-repo-card:hover {
+  background: var(--grid-surface-hover);
+}
+
+.github-repo-card svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.github-star-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--grid-text-muted);
+}
+
+.theme-combobox-wrapper {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.theme-toggle-btn {
+  width: 52px;
+  height: 100%;
+  border-radius: 0px !important;
+  border: none;
+  background: transparent;
+  color: var(--grid-text-main);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.theme-toggle-btn:hover {
+  background: var(--grid-surface-hover);
+}
+
+.theme-combobox-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 1px;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  min-width: 130px;
+  z-index: 200;
+  padding: 4px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.98);
+  transform-origin: top right;
+  transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.18s ease;
+}
+
+.theme-combobox-menu.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.theme-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--grid-text-main);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.theme-option:hover {
+  background: var(--grid-surface-hover);
+}
+
+
+.mobile-menu-toggle {
+  display: none;
+  width: 52px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--grid-text-main);
+  cursor: pointer;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+
+.mobile-menu-toggle:hover {
+  background: var(--grid-surface-hover);
+}
+
+.docs-sidebar-toggle {
+  display: none !important;
+  width: 52px;
+  height: 100%;
+  border: none;
+  border-right: 1px solid var(--grid-line);
+  background: transparent;
+  color: var(--grid-text-main);
+  cursor: pointer;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+
+.docs-sidebar-toggle:hover {
+  background: var(--grid-surface-hover);
+}
+
+.hamburger-box {
+  width: 18px;
+  height: 12px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.hamburger-line {
+  display: block;
+  width: 100%;
+  height: 1.5px;
+  background: var(--grid-text-main);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+  transform-origin: center;
+}
+
+.mobile-menu-toggle.is-open .hamburger-line.line-1,
+.docs-sidebar-toggle.is-open .hamburger-line.line-1 {
+  transform: translateY(5.25px) rotate(45deg);
+}
+
+.mobile-menu-toggle.is-open .hamburger-line.line-2,
+.docs-sidebar-toggle.is-open .hamburger-line.line-2 {
+  opacity: 0;
+  transform: scaleX(0);
+}
+
+.mobile-menu-toggle.is-open .hamburger-line.line-3,
+.docs-sidebar-toggle.is-open .hamburger-line.line-3 {
+  transform: translateY(-5.25px) rotate(-45deg);
+}
+
+.mobile-menu-drawer {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--grid-bg);
+  border-bottom: 1px solid var(--grid-line);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.35);
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 24px;
+  gap: 20px;
+  transform: translateY(-10px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease, visibility 0.22s ease;
+}
+
+.mobile-menu-drawer.is-open {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.mobile-menu-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-menu-link {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+  padding: 10px 12px;
+  border-radius: 0px !important;
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mobile-menu-link:hover,
+.mobile-menu-link.active {
+  background: var(--grid-surface-hover);
+  color: var(--grid-text-main);
+}
+
+.mobile-menu-footer {
+  border-top: 1px solid var(--grid-line);
+  padding-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mobile-theme-label {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+}
+
+.mobile-theme-switches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-theme-btn {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 6px 10px;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  color: var(--grid-text-muted);
+  cursor: pointer;
+  border-radius: 0px !important;
+  transition: all 0.15s ease;
+}
+
+.mobile-theme-btn:hover,
+.mobile-theme-btn.active {
+  background: var(--grid-text-main);
+  color: var(--grid-bg);
+  border-color: var(--grid-text-main);
+}
+
+@media (max-width: 820px) {
+  #site-header {
+    grid-template-columns: 1fr auto;
+  }
+  .site-nav {
+    display: none;
+  }
+  .theme-combobox-wrapper {
+    display: none;
+  }
+  .mobile-menu-toggle {
+    display: flex;
+  }
+  body.is-docs-route .docs-sidebar-toggle {
+    display: flex !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .github-repo-card {
+    width: 52px;
+    padding: 0;
+    justify-content: center;
+  }
+  .github-repo-card .gh-text,
+  .github-repo-card .github-star-badge {
+    display: none;
+  }
+}
+
+
+#landing-view {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 100vh;
+}
+
+.hero-box-frame {
+  position: relative;
+  z-index: 60;
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  box-sizing: border-box;
+  min-height: calc(100vh - 182px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hero-section {
+  position: relative;
+  width: 100%;
+  padding: 56px 24px 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 14px;
+  box-sizing: border-box;
+}
+
+.hero-headline {
+  font-size: clamp(38px, 8.5vw, 88px);
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+  color: var(--grid-text-main);
+  text-transform: uppercase;
+  max-width: 960px;
+  margin: 0 0 6px;
+  text-shadow: 0 0 30px rgba(255, 255, 255, 0.05);
+}
+
+.hero-subtitle {
+  font-family: ui-monospace, monospace;
+  font-size: clamp(12px, 1.8vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--grid-text-muted);
+  max-width: 800px;
+}
+
+[data-theme="light"] .hero-subtitle {
+  color: var(--grid-text-main);
+}
+
+.hero-desc {
+  font-size: 14px;
+  color: var(--grid-text-muted);
+  max-width: 620px;
+  line-height: 1.6;
+  margin: 4px auto 10px;
+}
+
+.hero-cta-group {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 4px;
+}
+
+.hero-download-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.hero-download-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  height: 40px;
+  border-radius: 0px !important;
+  background: var(--grid-text-main);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+}
+
+.hero-download-main-btn {
+  height: 100%;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--grid-bg);
+  background: var(--grid-text-main);
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 0px !important;
+  transition: opacity 0.15s ease;
+}
+
+.hero-download-main-btn:hover {
+  opacity: 0.9;
+}
+
+.hero-download-toggle-btn {
+  height: 100%;
+  padding: 0 10px;
+  background: var(--grid-text-main);
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--grid-bg) 25%, transparent);
+  color: var(--grid-bg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0px !important;
+  transition: opacity 0.15s ease;
+}
+
+.hero-download-toggle-btn:hover {
+  opacity: 0.85;
+}
+
+.hero-platform-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 210px;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.98);
+  transform-origin: top left;
+  transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.18s ease;
+}
+
+.hero-platform-menu.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.platform-menu-item {
+  padding: 10px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--grid-text-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--grid-line);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.platform-menu-item:last-child {
+  border-bottom: none;
+}
+
+.platform-menu-item:hover {
+  background: var(--grid-surface-hover);
+  color: var(--grid-text-main);
+}
+
+.hero-deploy-btn {
+  height: 40px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 0px !important;
+  border: 1px solid var(--grid-line);
+  background: transparent;
+  color: var(--grid-text-main);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.hero-deploy-btn:hover {
+  background: var(--grid-surface-hover);
+  border-color: var(--grid-text-muted);
+}
+
+.quickstart-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.quickstart-label {
+  font-size: 12px;
+  color: var(--grid-text-muted);
+  font-family: ui-monospace, monospace;
+  text-transform: lowercase;
+  letter-spacing: 0.05em;
+}
+
+.quickstart-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 7px 12px;
+  box-sizing: border-box;
+}
+
+.quickstart-code {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--grid-text-main);
+}
+
+.quickstart-copy-btn {
+  background: transparent;
+  border: none;
+  color: var(--grid-text-muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0px !important;
+  transition: color 0.15s ease;
+}
+
+.quickstart-copy-btn:hover {
+  color: var(--grid-text-main);
+}
+
+@media (max-width: 768px) {
+  .hero-section { padding: 36px 16px 24px; }
+}
+
+
+.manifesto-section {
+  position: relative;
+  z-index: 10;
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+  padding: 44px 32px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
+.manifesto-text {
+  max-width: 820px;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--grid-text-muted);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+.section-title-wrap {
+  position: relative;
+  z-index: 10;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 52px 24px 30px;
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+}
+
+.section-title {
+  font-size: clamp(24px, 4vw, 36px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--grid-text-main);
+  text-align: center;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.section-desc {
+  font-size: 14px;
+  color: var(--grid-text-muted);
+  max-width: 600px;
+  text-align: center;
+  margin: 0 auto;
+  line-height: 1.6;
+}
+
+.features-grid {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0;
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+}
+
+.feature-card {
+  position: relative;
+  z-index: 2;
+  background: var(--grid-bg);
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: background 0.2s ease;
+}
+
+.feature-card:nth-child(2n) {
+  border-right: none;
+}
+
+.feature-card:nth-last-child(-n+2) {
+  border-bottom: none;
+}
+
+.feature-card:hover {
+  background: var(--grid-surface-hover);
+}
+
+.feature-num {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  color: var(--grid-text-muted);
+}
+
+.feature-card-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.feature-card-icon {
+  flex-shrink: 0;
+  color: var(--grid-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.feature-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.feature-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+  color: var(--grid-text-main);
+  line-height: 1.25;
+}
+
+.feature-body {
+  font-size: 13px;
+  color: var(--grid-text-muted);
+  line-height: 1.6;
+}
+
+@media (max-width: 768px) {
+  .features-grid { grid-template-columns: 1fr; }
+  .feature-card { border-right: none; border-bottom: 1px solid var(--grid-line); }
+  .feature-card:last-child { border-bottom: none; }
+}
+
+
+#download-view {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.download-header-box {
+  position: relative;
+  z-index: 10;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 56px 24px;
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+}
+
+.page-grid-headline {
+  font-size: clamp(28px, 5vw, 56px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--grid-text-main);
+  margin: 0;
+}
+
+.page-grid-subtitle {
+  font-size: 15px;
+  color: var(--grid-text-muted);
+  max-width: 640px;
+  margin: 0 auto;
+  line-height: 1.6;
+}
+
+.release-badge-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 0px !important;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--grid-text-muted);
+}
+
+.release-tag-highlight { font-weight: 800; color: var(--grid-text-main); }
+
+.platforms-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+}
+
+.platform-card {
+  background: var(--grid-bg);
+  border: none;
+  border-right: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  transition: background 0.2s ease;
+  position: relative;
+}
+
+.platform-card:last-child { border-right: none; }
+.platform-card:hover { background: var(--grid-surface-hover); }
+.platform-card.detected { box-shadow: inset 0 0 0 1px var(--grid-text-main); }
+
+.detected-pill {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 0px !important;
+  background: var(--grid-text-main);
+  color: var(--grid-bg);
+}
+
+.platform-head { display: flex; align-items: center; gap: 14px; }
+
+.platform-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 0px !important;
+  background: transparent;
+  border: 1px solid var(--grid-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--grid-text-muted);
+  flex-shrink: 0;
+}
+
+.platform-title { font-size: 18px; font-weight: 700; color: var(--grid-text-main); }
+.platform-desc { font-size: 12px; color: var(--grid-text-muted); margin-top: 2px; }
+.platform-actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+
+.asset-download-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 0px !important;
+  background: var(--grid-bg);
+  border: 1px solid var(--grid-line);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--grid-text-main);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-decoration: none;
+}
+
+.asset-download-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+.asset-download-btn.primary-arch { background: var(--grid-text-main); color: var(--grid-bg); border-color: var(--grid-text-main); font-weight: 700; }
+.asset-download-btn.primary-arch:hover { opacity: 0.9; }
+.arch-meta { font-size: 11px; font-family: ui-monospace, monospace; opacity: 0.8; }
+
+.other-methods-card {
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 40px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.methods-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 32px;
+}
+
+.method-item { display: flex; flex-direction: column; gap: 10px; }
+.method-title { font-size: 16px; font-weight: 700; color: var(--grid-text-main); display: flex; align-items: center; gap: 8px; }
+.method-desc { font-size: 13px; color: var(--grid-text-muted); line-height: 1.6; }
+
+.worker-bundle-actions { display: flex; align-items: stretch; gap: 8px; margin-top: auto; }
+.worker-dl-btn {
+  flex: 1 1 auto;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border-radius: 0px !important;
+  border: 1px solid var(--grid-line);
+  background: var(--grid-surface);
+  color: var(--grid-text-main);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+.worker-dl-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+.worker-copy-icon-btn {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 0px !important;
+  border: 1px solid var(--grid-line);
+  background: var(--grid-surface);
+  color: var(--grid-text-main);
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+.worker-copy-icon-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+.worker-copy-icon-btn svg { width: 18px; height: 18px; color: var(--grid-text-main); stroke: var(--grid-text-main); display: block; }
+
+.command-snippet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 0px !important;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--grid-text-main);
+  overflow-x: auto;
+}
+
+.command-snippet-bar code {
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.command-snippet-bar button {
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  color: var(--grid-text-main);
+  border-radius: 0px !important;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.command-snippet-bar button:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+
+@media (max-width: 900px) {
+  .platforms-grid { grid-template-columns: 1fr; }
+  .platform-card { border-right: none; border-bottom: 1px solid var(--grid-line); }
+  .platform-card:last-child { border-bottom: none; }
+  .methods-row { grid-template-columns: 1fr; }
+}
+
+
+#deploy-view {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.deploy-header-box {
+  position: relative;
+  z-index: 10;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 56px 24px;
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+}
+
+.deploy-card {
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 40px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  box-sizing: border-box;
+}
+
+.deploy-card-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--grid-text-main);
+}
+
+.deploy-step { display: flex; flex-direction: column; gap: 10px; }
+.step-label { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--grid-text-main); }
+.step-number { width: 22px; height: 22px; border-radius: 0px !important; background: var(--grid-surface); border: 1px solid var(--grid-line); font-size: 11px; font-weight: 700; font-family: ui-monospace, monospace; display: flex; align-items: center; justify-content: center; color: var(--grid-text-main); }
+.deploy-input-wrap { position: relative; width: 100%; display: flex; align-items: center; }
+.deploy-input { width: 100%; padding: 10px 42px 10px 14px; border-radius: 0px !important; background: var(--grid-surface); border: 1px solid var(--grid-line); color: var(--grid-text-main); font-size: 13px; font-family: ui-monospace, monospace; outline: none; box-sizing: border-box; transition: border-color 0.15s ease; }
+.deploy-paste-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: transparent; border: 1px solid transparent; color: var(--grid-text-muted); cursor: pointer; border-radius: 0px !important; transition: all 0.15s ease; padding: 0; }
+.deploy-paste-btn:hover { color: var(--grid-text-main); background: var(--grid-surface-hover); border-color: var(--grid-line); }
+.deploy-input:focus { border-color: var(--grid-text-muted); }
+.deploy-guide-callout { background: var(--grid-surface); border: 1px solid var(--grid-line); border-radius: 0px !important; padding: 12px 14px; font-size: 12px; color: var(--grid-text-muted); line-height: 1.6; }
+.deploy-guide-callout strong { color: var(--grid-text-main); }
+.deploy-guide-callout a { color: var(--grid-text-main); text-decoration: underline; text-underline-offset: 2px; }
+.deploy-status-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-family: ui-monospace, monospace; padding: 4px 8px; border-radius: 0px !important; border: 1px solid var(--grid-line); background: var(--grid-surface); }
+#deploy-token-status:empty { display: none; }
+.deploy-status-badge.ok { color: #4ade80; border-color: #4ade80; }
+.deploy-status-badge.bad { color: #f87171; border-color: #f87171; }
+.cf-one-click-btn,
+.cf-one-click-btn:hover,
+.cf-one-click-btn:focus,
+.cf-one-click-btn:active {
+  color: var(--grid-bg) !important;
+}
+#btn-auto-deploy { background: var(--grid-text-main); color: var(--grid-bg); border: 1px solid var(--grid-text-main); border-radius: 0px !important; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 12px 20px; cursor: pointer; transition: all 0.15s ease; }
+#btn-auto-deploy:hover:not(:disabled) { opacity: 0.9; }
+#btn-auto-deploy:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.deploy-result-box { display: flex; flex-direction: column; gap: 16px; }
+.deploy-result-box.hidden { display: none !important; }
+.deploy-result-card { background: var(--grid-surface); border: 1px solid #4ade80; border-radius: 0px !important; padding: 24px; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; }
+.result-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.result-status-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #4ade80; font-family: ui-monospace, monospace; text-transform: uppercase; }
+.result-worker-tag { font-size: 11px; font-family: ui-monospace, monospace; color: var(--grid-text-muted); }
+.result-row { display: flex; flex-direction: column; gap: 6px; }
+.result-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--grid-text-muted); font-family: ui-monospace, monospace; }
+.result-value-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--grid-bg); border: 1px solid var(--grid-line); padding: 8px 12px; box-sizing: border-box; flex-wrap: wrap; }
+.result-link { font-family: ui-monospace, monospace; font-size: 13px; color: var(--grid-text-main); text-decoration: underline; text-underline-offset: 3px; word-break: break-all; }
+.result-link:hover { color: #4ade80; }
+.result-code { font-family: ui-monospace, monospace; font-size: 13px; color: var(--grid-text-main); word-break: break-all; }
+.result-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.result-icon-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; background: var(--grid-surface); border: 1px solid var(--grid-line); color: var(--grid-text-main); cursor: pointer; border-radius: 0px !important; transition: all 0.15s ease; box-sizing: border-box; }
+.result-icon-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+.result-link-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; font-size: 12px; font-weight: 700; font-family: ui-monospace, monospace; background: var(--grid-surface); border: 1px solid var(--grid-line); color: var(--grid-text-main); text-decoration: none; cursor: pointer; border-radius: 0px !important; transition: all 0.15s ease; box-sizing: border-box; line-height: 1; }
+.result-link-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+.result-link-btn.primary { background: var(--grid-text-main); color: var(--grid-bg); border-color: var(--grid-text-main); }
+.result-link-btn.primary:hover { opacity: 0.9; }
+.result-info-box { background: var(--grid-bg); border: 1px solid var(--grid-line); padding: 14px 16px; font-size: 12px; line-height: 1.6; color: var(--grid-text-muted); }
+.result-info-title { font-weight: 700; color: var(--grid-text-main); margin-bottom: 8px; font-size: 12px; text-transform: uppercase; font-family: ui-monospace, monospace; }
+.result-info-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.result-info-list li strong { color: var(--grid-text-main); }
+.result-info-list a { color: var(--grid-text-main); text-decoration: underline; }
+
+.fallback-box {
+  background: var(--grid-bg);
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  padding: 40px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.fallback-head { display: flex; align-items: center; justify-content: space-between; }
+.fallback-desc { font-size: 13px; color: var(--grid-text-muted); margin: 0; line-height: 1.5; }
+
+.fallback-actions-group { display: flex; align-items: center; gap: 8px; }
+
+.fallback-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 0px !important;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  color: var(--grid-text-main);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.fallback-icon-btn:hover { background: var(--grid-surface-hover); border-color: var(--grid-text-muted); }
+
+.fallback-code-wrap {
+  position: relative;
+  background: var(--grid-bg);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.fallback-code-viewer {
+  max-height: 300px;
+  overflow: auto;
+  padding: 16px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--grid-text-muted);
+  white-space: pre;
+  margin: 0;
+  background: var(--grid-bg);
+  box-sizing: border-box;
+  max-width: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--grid-line) var(--grid-bg);
+}
+
+.fallback-code-viewer::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.fallback-code-viewer::-webkit-scrollbar-track {
+  background: var(--grid-bg);
+}
+
+.fallback-code-viewer::-webkit-scrollbar-thumb {
+  background: var(--grid-line);
+  border-radius: 0px !important;
+}
+
+.fallback-code-viewer::-webkit-scrollbar-thumb:hover {
+  background: var(--grid-text-muted);
+}
+
+.manual-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 20px;
+  font-size: 12px;
+  color: var(--grid-text-muted);
+  line-height: 1.6;
+}
+
+.manual-steps-list li strong { color: var(--grid-text-main); }
+.manual-steps-list li code {
+  font-family: ui-monospace, monospace;
+  color: var(--grid-text-main);
+  background: var(--grid-surface);
+  padding: 2px 4px;
+  border: 1px solid var(--grid-line);
+}
+
+
+#docs-view {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.docs-container-grid {
+  display: flex;
+  width: 100%;
+  border-top: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--grid-bg);
+  min-height: 80vh;
+}
+
+#docs-sidebar {
+  width: 270px;
+  flex: 0 0 270px;
+  background: var(--grid-bg);
+  border-right: 1px solid var(--grid-line);
+  padding: 24px 16px;
+  position: sticky;
+  top: 56px;
+  height: calc(100vh - 56px);
+  align-self: flex-start;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  border-radius: 0px !important;
+}
+
+.docs-search-wrap { position: relative; width: 100%; display: flex; align-items: center; }
+
+.docs-search-input {
+  width: 100%;
+  padding: 8px 58px 8px 32px;
+  border-radius: 0px !important;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  color: var(--grid-text-main);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 400;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.docs-search-input::placeholder {
+  color: var(--grid-text-muted);
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.docs-search-input:focus { border-color: var(--grid-text-muted); }
+
+.docs-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--grid-text-muted);
+  pointer-events: none;
+}
+
+.docs-search-kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  padding: 2px 5px;
+  border-radius: 0px !important;
+  background: var(--grid-bg);
+  border: 1px solid var(--grid-line);
+  color: var(--grid-text-muted);
+  pointer-events: none;
+  user-select: none;
+  line-height: 1.2;
+}
+
+#docs-nav { display: flex; flex-direction: column; gap: 4px; }
+
+.docs-nav-category {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--grid-text-muted);
+  padding: 12px 8px 4px;
+}
+
+.docs-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 0px !important;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--grid-text-muted);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.docs-nav-item:hover { background: var(--grid-surface-hover); color: var(--grid-text-main); }
+.docs-nav-item.active { background: var(--grid-surface-hover); color: var(--grid-text-main); font-weight: 700; }
+
+#docs-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 40px 48px;
+  background: var(--grid-bg);
+}
+
+.docs-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+  color: var(--grid-text-muted);
+  margin-bottom: 16px;
+}
+
+.docs-article { display: flex; flex-direction: column; gap: 20px; }
+
+.docs-title {
+  font-size: clamp(24px, 3.5vw, 36px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--grid-text-main);
+  border-bottom: 1px solid var(--grid-line);
+  padding-bottom: 16px;
+  margin: 0;
+}
+
+.docs-section { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.docs-h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: var(--grid-text-main); margin-top: 16px; }
+.docs-h3 { font-size: 16px; font-weight: 700; color: var(--grid-text-main); margin-top: 12px; }
+.docs-p { font-size: 14px; color: var(--grid-text-muted); line-height: 1.7; margin: 0; }
+
+.docs-callout {
+  border-left: 3px solid var(--grid-text-main);
+  background: var(--grid-surface);
+  border-radius: 0px !important;
+  padding: 14px 18px;
+  font-size: 13px;
+  color: var(--grid-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.docs-callout.tip { border-left-color: var(--grid-text-main); }
+.docs-callout.warning { border-left-color: #facc15; }
+.docs-callout strong { color: var(--grid-text-main); }
+
+blockquote {
+  border-left: 3px solid var(--grid-text-main);
+  background: var(--grid-surface);
+  border-radius: 0px !important;
+  padding: 14px 18px;
+  font-size: 13px;
+  color: var(--grid-text-muted);
+  margin: 12px 0;
+}
+
+.docs-code-block {
+  position: relative;
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  border-radius: 0px !important;
+  overflow: hidden;
+  margin: 8px 0;
+}
+
+.docs-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--grid-bg);
+  border-bottom: 1px solid var(--grid-line);
+  font-size: 11px;
+  color: var(--grid-text-muted);
+  font-family: ui-monospace, monospace;
+}
+
+.docs-code-copy-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--grid-text-muted);
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0px !important;
+  transition: all 0.15s ease;
+  padding: 0;
+}
+
+.docs-code-copy-btn:hover { color: var(--grid-text-main); background: var(--grid-surface-hover); border-color: var(--grid-line); }
+
+.docs-code-pre {
+  padding: 14px;
+  overflow-x: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--grid-text-main);
+  margin: 0;
+}
+
+.docs-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+.docs-table th, .docs-table td { padding: 10px 14px; border: 1px solid var(--grid-line); text-align: left; }
+.docs-table th { background: var(--grid-surface); color: var(--grid-text-main); font-weight: 700; }
+.docs-table td { color: var(--grid-text-main); }
+.docs-table td code,
+.docs-section code:not(pre code) {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--grid-text-main);
+  background: var(--grid-surface);
+  border: 1px solid var(--grid-line);
+  padding: 1px 4px;
+}
+.docs-p strong { color: var(--grid-text-main); }
+
+.docs-sidebar-backdrop { display: none; }
+
+@media (max-width: 820px) {
+  .docs-container-grid { display: block; }
+  .docs-sidebar-backdrop {
+    display: block; position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    z-index: 135; opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 0.22s ease, visibility 0.22s ease;
+  }
+  .docs-sidebar-backdrop.is-open { opacity: 1; visibility: visible; pointer-events: auto; }
+  #docs-sidebar {
+    position: fixed; top: 56px; left: 0; bottom: 0; width: min(300px, 84vw);
+    height: calc(100vh - 56px); z-index: 140; border-right: 1px solid var(--grid-line);
+    border-bottom: none; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+    transform: translateX(-100%); transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  #docs-sidebar.is-open { transform: translateX(0); }
+  #docs-main { padding: 24px 16px 40px; width: 100%; max-width: 100%; }
+}
+
+
+.target-cursor {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  mix-blend-mode: difference;
+}
+
+.target-cursor__corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-style: solid;
+  border-color: #ffffff;
+  transform-origin: 0 0;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.target-cursor__dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.target-cursor__label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: #ffffff;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+</style>
+</head>
+<body>
+<div class="site-grid-wrapper">
+  <aside class="side-dot-bar side-dot-bar-left" aria-hidden="true">
+    <canvas id="dot-grid-left" class="dot-grid-canvas"></canvas>
+  </aside>
+  <div class="visible-grid-container">
+
+<div class="header-wrapper-grid">
+  <header id="site-header">
+    <div class="header-brand-group">
+      <button id="docs-sidebar-toggle" class="docs-sidebar-toggle" type="button" aria-label="Toggle documentation navigation" aria-expanded="false" title="Documentation Navigation">
+        <span class="hamburger-box">
+          <span class="hamburger-line line-1"></span>
+          <span class="hamburger-line line-2"></span>
+          <span class="hamburger-line line-3"></span>
+        </span>
+      </button>
+      <a href="/" class="site-brand-wrap" data-navigate="/" role="button" aria-label="OpenCode2API Home">
+        <div class="site-brand-logo">
+          <svg width="20" height="20" viewBox="0 0 256 256" fill="none"><path d="M 16.713 140.619 A 112 112 0 0 1 125.392 16.030 L 107.759 98.989 A 52.557 52.557 0 0 1 56.350 140.619 Z M 137.676 16.419 A 112 112 0 0 1 239.287 140.619 L 153.837 140.619 A 34.464 34.464 0 0 1 120.125 98.989 Z M 80.076 229.229 A 112 112 0 0 1 18.761 152.715 L 53.779 152.715 A 34.464 34.464 0 0 1 87.491 194.345 Z M 237.239 152.715 A 112 112 0 0 1 91.455 233.870 L 99.857 194.345 A 52.557 52.557 0 0 1 151.266 152.715 Z" fill="currentColor" fill-rule="evenodd"/></svg>
+        </div>
+        <span>OpenCode2API</span>
+      </a>
+    </div>
+    <nav class="site-nav">
+      <a class="nav-link" href="/download" data-route="download" data-navigate="/download">Download</a>
+      <span class="nav-splitter-dot">•</span>
+      <a class="nav-link" href="/deploy" data-route="deploy" data-navigate="/deploy">Deploy</a>
+      <span class="nav-splitter-dot">•</span>
+      <a class="nav-link" href="/docs" data-route="docs" data-navigate="/docs">Documentation</a>
+    </nav>
+    <div class="header-actions">
+      <a href="https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" class="github-repo-card" title="Star on GitHub" aria-label="Star OpenCode2API on GitHub">
+        <svg class="gh-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+        <span class="gh-text">STAR</span>
+        <span class="github-star-badge" id="github-stars-count">...</span>
+      </a>
+      <div class="theme-combobox-wrapper">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" type="button" aria-label="Switch theme" aria-haspopup="listbox" aria-expanded="false" title="Switch theme">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
+        <div id="theme-combobox-menu" class="theme-combobox-menu" role="listbox" aria-label="Select theme" hidden>
+          <button class="theme-option" type="button" role="option" data-theme-value="system">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+            <span>System</span>
+          </button>
+          <button class="theme-option" type="button" role="option" data-theme-value="dark">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            <span>Dark</span>
+          </button>
+          <button class="theme-option" type="button" role="option" data-theme-value="light">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+            <span>Light</span>
+          </button>
+        </div>
+      </div>
+      <button id="mobile-menu-toggle" class="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" title="Toggle navigation menu">
+        <span class="hamburger-box">
+          <span class="hamburger-line line-1"></span>
+          <span class="hamburger-line line-2"></span>
+          <span class="hamburger-line line-3"></span>
+        </span>
+      </button>
+    </div>
+  </header>
+  <div id="mobile-menu-drawer" class="mobile-menu-drawer" aria-hidden="true">
+    <div class="mobile-menu-links">
+      <a class="mobile-menu-link" href="/download" data-route="download" data-navigate="/download">Download</a>
+      <a class="mobile-menu-link" href="/deploy" data-route="deploy" data-navigate="/deploy">Deploy</a>
+      <a class="mobile-menu-link" href="/docs" data-route="docs" data-navigate="/docs">Documentation</a>
+    </div>
+    <div class="mobile-menu-footer">
+      <span class="mobile-theme-label">Theme</span>
+      <div class="mobile-theme-switches">
+        <button class="mobile-theme-btn" data-theme-value="system">System</button>
+        <button class="mobile-theme-btn" data-theme-value="dark">Dark</button>
+        <button class="mobile-theme-btn" data-theme-value="light">Light</button>
+      </div>
+    </div>
+  </div>
+  </header>
+</div>
+
+
+<section id="landing-view" class="site-main-view">
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="hero-box-frame">
+    <span class="corner-box box-tl" aria-hidden="true"></span>
+    <span class="corner-box box-tr" aria-hidden="true"></span>
+    <span class="corner-box box-bl" aria-hidden="true"></span>
+    <span class="corner-box box-br" aria-hidden="true"></span>
+
+    <div class="hero-section">
+      <h1 class="hero-headline">OpenCode2API</h1>
+      <div class="hero-subtitle">One Endpoint // Every Model // Zero Compromise</div>
+
+      <div class="hero-cta-group">
+        <div class="hero-download-dropdown-wrap">
+          <div class="hero-download-split-btn">
+            <button id="btn-hero-download" class="hero-download-main-btn" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              <span id="hero-download-label">Download for Windows</span>
+            </button>
+            <button id="btn-hero-download-toggle" class="hero-download-toggle-btn" type="button" aria-label="Other platforms" aria-expanded="false" title="Other platforms">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+          </div>
+          <div id="hero-platform-menu" class="hero-platform-menu" hidden>
+            <button class="platform-menu-item" type="button" data-platform="win">Windows (.exe / .zip)</button>
+            <button class="platform-menu-item" type="button" data-platform="mac">macOS (.dmg / arm64)</button>
+            <button class="platform-menu-item" type="button" data-platform="linux">Linux (.tar.gz / deb)</button>
+          </div>
+        </div>
+        <button id="btn-hero-deploy" class="btn-ghost hero-deploy-btn" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4 0-2.05 1.53-3.76 3.56-3.97l1.07-.11.5-.95C8.08 7.14 9.94 6 12 6c2.62 0 4.88 1.86 5.39 4.43l.3 1.5 1.53.11c1.56.1 2.78 1.41 2.78 2.96 0 1.65-1.35 3-3 3z"/></svg>
+          <span>Deploy on Cloudflare</span>
+        </button>
+      </div>
+
+      <div class="quickstart-row">
+        <span class="quickstart-label">or install using NPM</span>
+        <div class="quickstart-box">
+          <code class="quickstart-code">npm install -g opencode2api-proxy</code>
+          <button id="btn-copy-quickstart" class="quickstart-copy-btn" title="Copy command" aria-label="Copy command">
+            <svg class="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="scroll-section-bar">
+    <div class="ticker-text">SCROLL // SCROLL // SCROLL</div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="bottom-hero-grid">
+    <div class="bottom-hero-col">
+      <h3 class="bottom-col-title">OpenAI & Anthropic & Responses</h3>
+      <p class="bottom-col-desc">Zero-translation latency router transcoding requests on native paths without losing streaming fidelity or context state.</p>
+    </div>
+    <div class="bottom-hero-col">
+      <h3 class="bottom-col-title">Autonomous 429 Hopping</h3>
+      <p class="bottom-col-desc">Discovers live Cloudflare IPv6 edge pools via DoH (1.1.1.1), steers subrequests, and dynamically bypasses upstream quotas.</p>
+    </div>
+    <div class="bottom-hero-col">
+      <h3 class="bottom-col-title">Full Context Preservation</h3>
+      <p class="bottom-col-desc">Preserves deep reasoning history and long-token sequences without truncation or artificial tier downgrading.</p>
+    </div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="manifesto-section">
+    <p class="manifesto-text">Serve OpenCode Zen and Go models from a single unified router compatible with standard OpenAI, Anthropic Claude, and Responses clients. Features automatic key rotation, DoH edge routing, and a built-in AI Chat suite.</p>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="section-title-wrap">
+    <h2 class="section-title">Built for Performance & Precision</h2>
+    <p class="section-desc">Enterprise-grade architecture crafted for continuous uptime, model auto-discovery, and seamless compatibility.</p>
+  </div>
+
+  <div class="features-grid">
+    <div class="feature-card">
+      <div class="feature-num">01 // PROTOCOL</div>
+      <div class="feature-card-content">
+        <div class="feature-card-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        </div>
+        <div class="feature-card-text">
+          <h3 class="feature-title">Tri-Protocol Transcoding</h3>
+          <p class="feature-body">Serves OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses simultaneously on native paths without translation lag.</p>
+        </div>
+      </div>
+    </div>
+    <div class="feature-card">
+      <div class="feature-num">02 // RESILIENCE</div>
+      <div class="feature-card-content">
+        <div class="feature-card-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        </div>
+        <div class="feature-card-text">
+          <h3 class="feature-title">Unlimited Lane & DoH Edge</h3>
+          <p class="feature-body">Discovers live Cloudflare IPv6 edge pools via DoH (1.1.1.1), steers subrequests, and autonomously rotates identities across 429 quota walls.</p>
+        </div>
+      </div>
+    </div>
+    <div class="feature-card">
+      <div class="feature-num">03 // INTERFACE</div>
+      <div class="feature-card-content">
+        <div class="feature-card-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+        </div>
+        <div class="feature-card-text">
+          <h3 class="feature-title">WebUI Suite & AI Chat</h3>
+          <p class="feature-body">Built-in control panel with 30-day stateless HMAC sessions, real-time SSE streaming chat, IDE split-pane document preview, and remote self-updater.</p>
+        </div>
+      </div>
+    </div>
+    <div class="feature-card">
+      <div class="feature-num">04 // FIDELITY</div>
+      <div class="feature-card-content">
+        <div class="feature-card-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 14 14"></polyline></svg>
+        </div>
+        <div class="feature-card-text">
+          <h3 class="feature-title">1M Context Preservation</h3>
+          <p class="feature-body">Auto-discovers model catalogs with full context window preservation without down-tiering in free equivalents.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+</section>
+
+
+<section id="download-view" class="site-main-view hidden">
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="download-header-box">
+    <div class="release-badge-wrap">
+      <span>LATEST RELEASE:</span>
+      <span class="release-tag-highlight" id="download-release-tag">v1.2.0</span>
+    </div>
+    <h1 class="page-grid-headline">Download OpenCode2API</h1>
+    <p class="page-grid-subtitle">Prebuilt standalone packages for every platform with zero external dependencies.</p>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="platforms-grid">
+    <div class="platform-card" id="platform-card-win">
+      <div class="platform-head">
+        <div class="platform-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg></div>
+        <div>
+          <div class="platform-title">Windows</div>
+          <div class="platform-desc">Windows 10, 11, Server (x64 / arm64)</div>
+        </div>
+      </div>
+      <div class="platform-actions">
+        <a id="dl-win-x64" class="asset-download-btn primary-arch"><span>Download ZIP (x64)</span><span class="arch-meta">64-bit</span></a>
+        <a id="dl-win-arm64" class="asset-download-btn"><span>Download ZIP (ARM64)</span><span class="arch-meta">ARM64</span></a>
+      </div>
+    </div>
+
+    <div class="platform-card" id="platform-card-mac">
+      <div class="platform-head">
+        <div class="platform-icon"><svg width="24" height="24" viewBox="0 0 128 128" fill="currentColor"><path d="M97.905 67.885c.174 18.8 16.494 25.057 16.674 25.137-.138.44-2.607 8.916-8.597 17.669-5.178 7.568-10.553 15.108-19.018 15.266-8.318.152-10.993-4.934-20.504-4.934-9.508 0-12.479 4.776-20.354 5.086-8.172.31-14.395-8.185-19.616-15.724C15.822 94.961 7.669 66.8 18.616 47.791c5.438-9.44 15.158-15.417 25.707-15.571 8.024-.153 15.598 5.398 20.503 5.398 4.902 0 14.106-6.676 23.782-5.696 4.051.169 15.421 1.636 22.722 12.324-.587.365-13.566 7.921-13.425 23.639M82.272 21.719c4.338-5.251 7.258-12.563 6.462-19.836-6.254.251-13.816 4.167-18.301 9.416-4.02 4.647-7.54 12.087-6.591 19.216 6.971.54 14.091-3.542 18.43-8.796"/></svg></div>
+        <div>
+          <div class="platform-title">macOS</div>
+          <div class="platform-desc">Apple Silicon (M1/M2/M3/M4) & Intel</div>
+        </div>
+      </div>
+      <div class="platform-actions">
+        <a id="dl-mac-arm64" class="asset-download-btn primary-arch"><span>Download ZIP (Apple Silicon)</span><span class="arch-meta">M-Series</span></a>
+        <a id="dl-mac-x64" class="asset-download-btn"><span>Download ZIP (Intel)</span><span class="arch-meta">x64</span></a>
+      </div>
+    </div>
+
+    <div class="platform-card" id="platform-card-linux">
+      <div class="platform-head">
+        <div class="platform-icon"><svg width="24" height="24" viewBox="0 0 128 128" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M113.823 104.595c-1.795-1.478-3.629-2.921-5.308-4.525-1.87-1.785-3.045-3.944-2.789-6.678.147-1.573-.216-2.926-2.113-3.452.446-1.154.864-1.928 1.033-2.753.188-.92.178-1.887.204-2.834.264-9.96-3.334-18.691-8.663-26.835-2.454-3.748-5.017-7.429-7.633-11.066-4.092-5.688-5.559-12.078-5.633-18.981a47.564 47.564 0 00-1.081-9.475C80.527 11.956 77.291 7.233 71.422 4.7c-4.497-1.942-9.152-2.327-13.901-1.084-6.901 1.805-11.074 6.934-10.996 14.088.074 6.885.417 13.779.922 20.648.288 3.893-.312 7.252-2.895 10.34-2.484 2.969-4.706 6.172-6.858 9.397-1.229 1.844-2.317 3.853-3.077 5.931-2.07 5.663-3.973 11.373-7.276 16.5-1.224 1.9-1.363 4.026-.494 6.199.225.563.363 1.429.089 1.882-2.354 3.907-5.011 7.345-10.066 8.095-3.976.591-4.172 1.314-4.051 5.413.1 3.337.061 6.705-.28 10.021-.363 3.555.008 4.521 3.442 5.373 7.924 1.968 15.913 3.647 23.492 6.854 3.227 1.365 6.465.891 9.064-1.763 2.713-2.771 6.141-3.855 9.844-3.859 6.285-.005 12.572.298 18.86.369 1.702.02 2.679.653 3.364 2.199.84 1.893 2.26 3.284 4.445 3.526 4.193.462 8.013-.16 11.19-3.359 3.918-3.948 8.436-7.066 13.615-9.227 1.482-.619 2.878-1.592 4.103-2.648 2.231-1.922 2.113-3.146-.135-5zM62.426 24.12c.758-2.601 2.537-4.289 5.243-4.801 2.276-.43 4.203.688 5.639 3.246 1.546 2.758 2.054 5.64.734 8.658-1.083 2.474-1.591 2.707-4.123 1.868-.474-.157-.937-.343-1.777-.652.708-.594 1.154-1.035 1.664-1.382 1.134-.772 1.452-1.858 1.346-3.148-.139-1.694-1.471-3.194-2.837-3.175-1.225.017-2.262 1.167-2.4 2.915-.086 1.089.095 2.199.173 3.589-3.446-1.023-4.711-3.525-3.662-7.118zm-12.75-2.251c1.274-1.928 3.197-2.314 5.101-1.024 2.029 1.376 3.547 5.256 2.763 7.576-.285.844-1.127 1.5-1.716 2.241l-.604-.374c-.23-1.253-.276-2.585-.757-3.733-.304-.728-1.257-1.184-1.919-1.762-.622.739-1.693 1.443-1.757 2.228-.088 1.084.477 2.28.969 3.331.311.661 1.001 1.145 1.713 1.916l-1.922 1.51c-3.018-2.7-3.915-8.82-1.871-11.909zM87.34 86.075c-.203 2.604-.5 2.713-3.118 3.098-1.859.272-2.359.756-2.453 2.964a101.744 101.744 0 00-.012 7.753c.061 1.77-.537 3.158-1.755 4.393-6.764 6.856-14.845 10.105-24.512 8.926-4.17-.509-6.896-3.047-9.097-6.639.98-.363 1.705-.607 2.412-.894 3.122-1.27 3.706-3.955 1.213-6.277-1.884-1.757-3.986-3.283-6.007-4.892-1.954-1.555-3.934-3.078-5.891-4.629-1.668-1.323-2.305-3.028-2.345-5.188-.094-5.182.972-10.03 3.138-14.747 1.932-4.209 3.429-8.617 5.239-12.885.935-2.202 1.906-4.455 3.278-6.388 1.319-1.854 2.134-3.669 1.988-5.94-.084-1.276-.016-2.562-.016-3.843l.707-.352c1.141.985 2.302 1.949 3.423 2.959 4.045 3.646 7.892 3.813 12.319.67 1.888-1.341 3.93-2.47 5.927-3.652.497-.294 1.092-.423 1.934-.738 2.151 5.066 4.262 10.033 6.375 15 1.072 2.524 1.932 5.167 3.264 7.547 2.671 4.775 4.092 9.813 4.07 15.272-.012 2.83.137 5.67-.081 8.482z"/></svg></div>
+        <div>
+          <div class="platform-title">Linux</div>
+          <div class="platform-desc">Ubuntu, Debian, Fedora, Arch, Alpine</div>
+        </div>
+      </div>
+      <div class="platform-actions">
+        <a id="dl-linux-x64" class="asset-download-btn primary-arch"><span>Download ZIP (x64)</span><span class="arch-meta">glibc/musl</span></a>
+        <a id="dl-linux-arm64" class="asset-download-btn"><span>Download ZIP (ARM64)</span><span class="arch-meta">aarch64</span></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="other-methods-card">
+    <div class="methods-row">
+      <div class="method-item">
+        <div class="method-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg> Cloudflare Serverless Bundle</div>
+        <p class="method-desc">Deploy directly onto Cloudflare Workers with zero local dependencies and full control WebUI.</p>
+        <div class="worker-bundle-actions">
+          <a id="dl-worker-script" class="worker-dl-btn">Download worker.js</a>
+          <button id="btn-copy-worker-script" class="worker-copy-icon-btn" title="Copy worker.js" aria-label="Copy worker.js">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+      </div>
+      <div class="method-item">
+        <div class="method-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M0 7.334v8h6.666v1.332H12v-1.332h12v-8H0zm6.666 6.666H4V9.999h2.666v4.001zm4 0h-2.666V8.667h2.666v5.333zm10.668 0h-2.668v-4.001H16V8.667h5.334v5.333z"/></svg> Node.js & npm Registry</div>
+        <p class="method-desc">Install globally via npm or run instantaneously with npx:</p>
+        <div class="command-snippet-bar">
+          <code>npm install -g opencode2api-proxy</code>
+          <button id="btn-copy-npm-install" class="code-copy-icon-btn" title="Copy command" aria-label="Copy command">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+        <div class="command-snippet-bar" style="margin-top:4px">
+          <code>npx opencode2api-proxy start</code>
+          <button id="btn-copy-npx-run" class="code-copy-icon-btn" title="Copy command" aria-label="Copy command">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section id="deploy-view" class="site-main-view hidden">
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="deploy-header-box">
+    <h1 class="page-grid-headline">Deploy to Cloudflare Workers</h1>
+    <p class="page-grid-subtitle">Deploy a 24/7 serverless gateway with official 1-click provisioning, Wrangler CLI, or manual script installation.</p>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="deploy-card">
+    <div class="deploy-card-title">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+      <span>1-Click Cloudflare Deploy</span>
+    </div>
+    <p class="deploy-guide-callout" style="margin-top:8px">Deploy directly to your Cloudflare account using Cloudflare's official Workers Deploy service. Zero setup, zero browser CORS restrictions.</p>
+    <a id="btn-cf-one-click" class="btn-primary cf-one-click-btn" href="https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-top:12px;font-weight:600">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+      <span>Deploy with Cloudflare Workers ↗</span>
+    </a>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="deploy-card">
+    <div class="deploy-card-title">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+      <span>API Token Deployment</span>
+    </div>
+
+    <div class="deploy-step">
+      <div class="step-label">
+        <span class="step-number">1</span>
+        <span>Create Cloudflare API Token</span>
+      </div>
+      <div class="deploy-guide-callout">
+        Required permissions: <strong>Workers Scripts: Edit</strong> and <strong>Account Settings: Read</strong>.<br>
+        <a href="https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=OpenCode2API-Updater&accountId=*" target="_blank" rel="noopener noreferrer">Open Cloudflare Token Creator ↗</a>
+      </div>
+    </div>
+
+    <div class="deploy-step">
+      <div class="step-label">
+        <span class="step-number">2</span>
+        <span>Paste API Token</span>
+      </div>
+      <div class="deploy-input-wrap">
+        <input id="cf-deploy-token" class="deploy-input" type="password" placeholder="Paste your Cloudflare API Token here...">
+        <button id="btn-paste-token" class="deploy-paste-btn" type="button" title="Paste API Token" aria-label="Paste API Token">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>
+        </button>
+      </div>
+      <div id="deploy-token-status"></div>
+    </div>
+
+    <button id="btn-auto-deploy" class="btn-primary" style="width:100%" disabled>Deploy Worker</button>
+    <div id="deploy-result-container" class="deploy-result-box hidden"></div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="deploy-card">
+    <div class="deploy-card-title">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+      <span>Wrangler CLI Deploy</span>
+    </div>
+    <p class="deploy-guide-callout" style="margin-top:8px">Clone the repository and deploy in seconds from your terminal via Cloudflare Wrangler:</p>
+    <div class="command-snippet-bar" style="margin-top:8px">
+      <code>git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy</code>
+      <button id="btn-copy-wrangler-deploy" class="code-copy-icon-btn" title="Copy command" aria-label="Copy command">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+
+  <div class="fallback-box" id="deploy-fallback-container">
+    <div class="fallback-head">
+      <div class="deploy-card-title">
+        <span>Manual Fallback: worker.js</span>
+      </div>
+      <div class="fallback-actions-group">
+        <button id="btn-dl-fallback-worker" class="fallback-icon-btn" title="Download worker.js" aria-label="Download worker.js">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </button>
+        <button id="btn-copy-worker-code" class="fallback-icon-btn" title="Copy worker.js" aria-label="Copy worker.js">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+        </button>
+      </div>
+    </div>
+    <p class="fallback-desc">The latest compiled Cloudflare Worker script fetched directly from GitHub:</p>
+    <div class="fallback-code-wrap">
+      <pre class="fallback-code-viewer" id="fallback-worker-code">// Loading worker.js...</pre>
+    </div>
+    <ol class="manual-steps-list">
+      <li>Log into <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" style="color:var(--foreground);text-decoration:underline">dash.cloudflare.com</a> → <strong>Workers & Pages</strong> → <strong>Create application</strong>.</li>
+      <li>Name your worker <code>opencode2api-proxy</code> (or anything you like) and click <strong>Deploy</strong>.</li>
+      <li>Click <strong>Edit code</strong>, paste the script above, and click <strong>Deploy</strong>.</li>
+      <li>Under <strong>Settings → Variables</strong>, set <code>ADMIN_PASSWORD</code> and your keys.</li>
+    </ol>
+  </div>
+</section>
+
+
+<section id="docs-view" class="site-main-view hidden">
+  <div id="docs-sidebar-backdrop" class="docs-sidebar-backdrop"></div>
+  <div class="connector-gap">
+    <div class="connector-line"></div>
+  </div>
+  <div class="docs-container-grid">
+    <aside id="docs-sidebar">
+      <div class="docs-search-wrap">
+        <span class="docs-search-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></span>
+        <input id="docs-search" class="docs-search-input" type="text" placeholder="Search documentation...">
+        <kbd id="docs-search-shortcut" class="docs-search-kbd">Ctrl K</kbd>
+      </div>
+      <nav id="docs-nav"></nav>
+    </aside>
+    <main id="docs-main">
+      <article id="docs-article"></article>
+    </main>
+  </div>
+</section>
+
+
+<footer class="site-footer">
+  <div class="footer-content">
+    <div class="footer-left">
+      <span>© 2026 OpenCode2API. Released under GNU GPL v3.</span>
+      <span class="footer-credit">Made by <a href="https://rovoid.tech" target="_blank" rel="noopener noreferrer">ROVOID</a></span>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/IMROVOID/OpenCode2API/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <a href="/docs" data-navigate="/docs">Documentation</a>
+      <a href="/download" data-navigate="/download">Download</a>
+    </div>
+  </div>
+</footer>
+<div id="toast"></div>
+
+  </div>
+  <aside class="side-dot-bar side-dot-bar-right" aria-hidden="true">
+    <canvas id="dot-grid-right" class="dot-grid-canvas"></canvas>
+  </aside>
+</div>
+<script>
+
+    window.DOCS_METADATA = [{"id":"overview","category":"Getting Started","title":"Overview & Architecture","badge":"Core","keywords":["what is","architecture","protocols","zen","go","openai","claude"]},{"id":"quickstart","category":"Getting Started","title":"Quick Start Guide","badge":"5 Min","keywords":["install","npm","npx","start","run","curl","keys"]},{"id":"deployments","category":"Deployment","title":"Deployment Methods","keywords":["daemon","binary","release","cloudflare","worker","serverless","zip"]},{"id":"api-reference","category":"API & Protocols","title":"Universal API Reference","badge":"v1","keywords":["v1","chat completions","messages","responses","models","streaming","sse"]},{"id":"models","category":"API & Protocols","title":"Model Catalog & Routing","keywords":["aliases","deepseek","qwen","glm","grok","kimi","unlimited","kilo"]},{"id":"webui","category":"Features","title":"Control WebUI & AI Chat","keywords":["dashboard","panel","chat","preview","themes","updater","monitoring"]},{"id":"clients","category":"Integrations","title":"Client Integrations","badge":"Recipes","keywords":["cursor","claude code","cline","roo code","openwebui","librechat","sillytavern","continue","windsurf","docker","coolify","dokploy","zeabur","python","openai sdk","anthropic sdk","recipes","how to use opencode in cursor"]},{"id":"configuration","category":"Configuration","title":"Configuration Reference","keywords":["config.json","environment","env","keys","security","secrets"]}];
+    window.DOCS_SECTIONS = [{"category":"Getting Started","items":[{"id":"overview","category":"Getting Started","title":"Overview & Architecture","badge":"Core","keywords":["what is","architecture","protocols","zen","go","openai","claude"]},{"id":"quickstart","category":"Getting Started","title":"Quick Start Guide","badge":"5 Min","keywords":["install","npm","npx","start","run","curl","keys"]}]},{"category":"Deployment","items":[{"id":"deployments","category":"Deployment","title":"Deployment Methods","keywords":["daemon","binary","release","cloudflare","worker","serverless","zip"]}]},{"category":"API & Protocols","items":[{"id":"api-reference","category":"API & Protocols","title":"Universal API Reference","badge":"v1","keywords":["v1","chat completions","messages","responses","models","streaming","sse"]},{"id":"models","category":"API & Protocols","title":"Model Catalog & Routing","keywords":["aliases","deepseek","qwen","glm","grok","kimi","unlimited","kilo"]}]},{"category":"Features","items":[{"id":"webui","category":"Features","title":"Control WebUI & AI Chat","keywords":["dashboard","panel","chat","preview","themes","updater","monitoring"]}]},{"category":"Integrations","items":[{"id":"clients","category":"Integrations","title":"Client Integrations","badge":"Recipes","keywords":["cursor","claude code","cline","roo code","openwebui","librechat","sillytavern","continue","windsurf","docker","coolify","dokploy","zeabur","python","openai sdk","anthropic sdk","recipes","how to use opencode in cursor"]}]},{"category":"Configuration","items":[{"id":"configuration","category":"Configuration","title":"Configuration Reference","keywords":["config.json","environment","env","keys","security","secrets"]}]}];
+    window.DOCS_MAP = {"overview":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Getting Started / Overview</div>\n  <h1 class=\"docs-title\">Overview & Architecture</h1>\n  <p class=\"docs-p\">OpenCode2API-Proxy is a high-performance universal API router that bridges OpenCode Zen and Go models to standard OpenAI, Anthropic Claude, and OpenAI Responses specifications.</p>\n  \n  <div class=\"docs-callout tip\">\n    <strong>Zero Conversion Overhead on Native Paths</strong>\n    <span>Requests are routed in the model tier's native wire shape. Protocol conversion occurs only when client requested formats differ from upstream targets.</span>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">The Dual-Lane Upstream Dilemma</h2>\n    <p class=\"docs-p\">OpenCode serves its model families behind separate APIs: Zen expects OpenCode 1.x structures, Go requires OpenCode 2.x CLI payload shapes, and neither format connects directly to modern coding agents or SDKs. OpenCode2API-Proxy bridges this gap seamlessly.</p>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Core Capabilities</h2>\n    <ul class=\"docs-p\" style=\"padding-left: 20px; display: flex; flex-direction: column; gap: 8px;\">\n      <li><strong>Tri-Protocol Routing:</strong> Single endpoint serves <code>/v1/chat/completions</code>, <code>/v1/messages</code>, and <code>/v1/responses</code>.</li>\n      <li><strong>SSE Streaming & Reasoning:</strong> Full preservation of thinking deltas, tool call chunks, and token usage metrics.</li>\n      <li><strong>Dual-Lane Resilience:</strong> IPv6 DoH Cloudflare edge discovery (up to 8-hop failover) and Kilo free gateway fallback.</li>\n      <li><strong>Rich Attributes & 1M Context:</strong> Automatic catalog capability discovery preserving 1M token contexts without downgrades.</li>\n      <li><strong>WebUI Suite:</strong> Embedded 30-day stateless session control panel with real-time AI Chat and 1-click self-updating.</li>\n    </ul>\n  </div>\n</div>\n","quickstart":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Getting Started / Quick Start</div>\n  <h1 class=\"docs-title\">Quick Start Guide</h1>\n  <p class=\"docs-p\">Get your universal OpenCode router running in less than 5 minutes using npm, npx, or prebuilt binaries.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">1. Installation via npm or npx</h2>\n    <p class=\"docs-p\">Run directly without installing via npx:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Terminal</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>npx opencode2api-proxy start</code></pre>\n    </div>\n    <p class=\"docs-p\">Or install globally on your system:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Terminal</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>npm install -g opencode2api-proxy\nopencode2api-proxy start --port 8080 --key sk-local-secret</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">2. Configuration</h2>\n    <p class=\"docs-p\">Create a <code>config.json</code> in your working directory or provide environment variables:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>config.json</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>{\n  \"listen\": \"127.0.0.1:8080\",\n  \"server_keys\": [\"sk-your-client-key\"],\n  \"zen_keys\": [\"sk-your-opencode-zen-key\"],\n  \"go_keys\": [\"sk-your-opencode-go-key\"],\n  \"webui\": {\n    \"enabled\": true,\n    \"listen\": \"127.0.0.1:8081\",\n    \"username\": \"admin\",\n    \"password\": \"strong-admin-password\"\n  }\n}</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">3. Verify Your Endpoint</h2>\n    <p class=\"docs-p\">Send an OpenAI-compatible test request:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>cURL</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>curl http://127.0.0.1:8080/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-your-client-key\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": \"deepseek-v4.1-flash\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello world!\"}]}'</code></pre>\n    </div>\n  </div>\n</div>\n","deployments":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Deployment / Deployment Methods</div>\n  <h1 class=\"docs-title\">Deployment Methods</h1>\n  <p class=\"docs-p\">OpenCode2API-Proxy supports three distinct execution models to suit any infrastructure requirements.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Method 1: Local Daemon & npm</h2>\n    <p class=\"docs-p\">Runs on Node.js 26 LTS or newer. Provides dual listening ports: an API gateway port (default 8080) and an isolated administrative control WebUI (default 8081).</p>\n    <table class=\"docs-table\">\n      <thead><tr><th>CLI Flag</th><th>Description</th><th>Default</th></tr></thead>\n      <tbody>\n        <tr><td><code>--port, -p</code></td><td>API Gateway port</td><td><code>8080</code></td></tr>\n        <tr><td><code>--host, -h</code></td><td>Listen host address</td><td><code>127.0.0.1</code></td></tr>\n        <tr><td><code>--key, -k</code></td><td>Client bearer authorization key</td><td>None</td></tr>\n        <tr><td><code>--config, -c</code></td><td>Path to config.json</td><td><code>config.json</code></td></tr>\n        <tr><td><code>--webui-port</code></td><td>WebUI control panel port</td><td><code>8081</code></td></tr>\n      </tbody>\n    </table>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Method 2: Prebuilt Binary Archives</h2>\n    <p class=\"docs-p\">Self-contained archives packaged for Linux, Windows, and macOS (Intel & ARM64). Each archive contains the bundled executable, example configuration, and documentation.</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>PowerShell (Windows)</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>Expand-Archive opencode2api-proxy-v1.2.0-win-x64.zip -DestinationPath opencode2api\ncd opencode2api\nRename-Item config.example.json config.json\nnode opencode2api-proxy.js</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Method 3: Cloudflare Workers (Serverless)</h2>\n    <p class=\"docs-p\">Fully standalone serverless deployment without Node dependencies. Includes self-healing rotation, 30-day HMAC session persistence, and one-click remote self-updating.</p>\n    <div class=\"docs-callout tip\">\n      <strong>Single Bundle Serverless</strong>\n      <span>Copy <code>worker/worker.js</code> directly into the Cloudflare Dashboard Workers editor or use our 1-click installer.</span>\n    </div>\n  </div>\n</div>\n","api-reference":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / API & Protocols / API Reference</div>\n  <h1 class=\"docs-title\">Universal API Reference</h1>\n  <p class=\"docs-p\">OpenCode2API-Proxy speaks OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses natively at the same time.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">1. OpenAI Chat Completions</h2>\n    <p class=\"docs-p\">Endpoint: <code>POST /v1/chat/completions</code></p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>JSON Payload</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>{\n  \"model\": \"deepseek-v4.1-flash\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"You are a concise programming assistant.\" },\n    { \"role\": \"user\", \"content\": \"Write a quicksort implementation in TypeScript.\" }\n  ],\n  \"stream\": true,\n  \"temperature\": 0.2\n}</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">2. Anthropic Messages</h2>\n    <p class=\"docs-p\">Endpoint: <code>POST /v1/messages</code></p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>JSON Payload</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>{\n  \"model\": \"claude-haiku-5-5\",\n  \"messages\": [{ \"role\": \"user\", \"content\": \"Explain SSE streaming.\" }],\n  \"max_tokens\": 1024,\n  \"stream\": true\n}</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">3. OpenAI Responses API</h2>\n    <p class=\"docs-p\">Endpoint: <code>POST /v1/responses</code></p>\n    <p class=\"docs-p\">Full support for the modern OpenAI Responses format with multi-turn conversation threads and structured tools.</p>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">4. Model Catalog & Health Endpoints</h2>\n    <table class=\"docs-table\">\n      <thead><tr><th>Route</th><th>Method</th><th>Description</th></tr></thead>\n      <tbody>\n        <tr><td><code>/v1/models</code></td><td>GET</td><td>Lists all models with context windows, limits, and capabilities</td></tr>\n        <tr><td><code>/v1/health</code></td><td>GET</td><td>Health check verifying router availability</td></tr>\n        <tr><td><code>/v1/unlimited/doctor</code></td><td>GET</td><td>IPv6 edge pool diagnostics and hop latency metrics</td></tr>\n      </tbody>\n    </table>\n  </div>\n</div>\n","models":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / API & Protocols / Model Catalog & Routing</div>\n  <h1 class=\"docs-title\">Model Catalog & Dual-Lane Routing</h1>\n  <p class=\"docs-p\">The router automatically discovers available models across Zen and Go tiers, dynamically populates capability descriptors, and auto-routes traffic.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Dynamic Model Auto-Discovery</h2>\n    <p class=\"docs-p\">Instead of relying on hardcoded static tables that easily become outdated, OpenCode2API dynamically introspects live upstream catalogs in real time:</p>\n    <ul class=\"docs-p\" style=\"padding-left: 20px; display: flex; flex-direction: column; gap: 8px;\">\n      <li><strong>Catalog Introspection:</strong> Queries <code>/v1/models</code> directly to discover newly available models across Zen and Go tiers without requiring updates or redeployment.</li>\n      <li><strong>Context Window Preservation:</strong> Automatically detects full context windows (up to 1,000,000 tokens) without down-tiering or truncation.</li>\n      <li><strong>Modalities & Capabilities:</strong> Introspects multimodal inputs, reasoning tokens, and structured outputs dynamically from upstream metadata.</li>\n      <li><strong>Intelligent Tier Routing:</strong> Automatically steers requests to the optimal lane based on model availability, key quotas, and tier status.</li>\n    </ul>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Unlimited Dual-Lane Resilience</h2>\n    <p class=\"docs-p\">The router deploys an innovative self-healing architecture:</p>\n    <ul class=\"docs-p\" style=\"padding-left: 20px; display: flex; flex-direction: column; gap: 8px;\">\n      <li><strong>DoH IPv6 Edge Pools:</strong> Resolves live Cloudflare edge IPs via DNS-over-HTTPS (<code>1.1.1.1/dns-query</code>) to bypass burned subnets.</li>\n      <li><strong>Autonomous Hop Rotation:</strong> Rotates device, session, and project identity tokens on 429 rate limit or quota triggers (up to 8 hops).</li>\n      <li><strong>Kilo Free Gateway Failover:</strong> Seamless automatic failover preventing downtime during upstream tier exhaustion.</li>\n    </ul>\n  </div>\n</div>\n","webui":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Features / Control WebUI & AI Chat</div>\n  <h1 class=\"docs-title\">Control WebUI & AI Chat Suite</h1>\n  <p class=\"docs-p\">Every deployment of OpenCode2API includes an embedded administrative dashboard and full-featured AI Chat workspace.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Key WebUI Capabilities</h2>\n    <ul class=\"docs-p\" style=\"padding-left: 20px; display: flex; flex-direction: column; gap: 8px;\">\n      <li><strong>30-Day Stateless Sessions:</strong> HMAC-SHA256 signed tokens in HTTP-only cookies that survive daemon restarts and Worker cold boots.</li>\n      <li><strong>Real-time AI Chat:</strong> SSE streaming inference, reasoning accordion, tool execution cards, message search, and jump navigation.</li>\n      <li><strong>IDE File Preview:</strong> Split-pane viewer for Markdown, HTML, CSV, and code with line gutters, format switches, and export options.</li>\n      <li><strong>Live Metrics & Charts:</strong> Real-time request telemetry, token counters, error logs, and multi-unit uptime tracking (days, weeks, months, years).</li>\n      <li><strong>Theme Customization:</strong> HeroUI OKLCH system palette with instant switching between System, Dark, and Light themes.</li>\n      <li><strong>One-Click Self-Updater:</strong> Check GitHub Releases and remotely update Cloudflare Worker scripts via scoped API tokens.</li>\n    </ul>\n  </div>\n</div>\n","clients":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Integrations / Client Integrations</div>\n  <h1 class=\"docs-title\">Client Integrations & Copy-Paste Recipes</h1>\n  <p class=\"docs-p\">Connect OpenCode2API to coding assistants, agent tools, web UIs, and language SDKs in under two minutes.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">1. Cursor & Windsurf IDE</h2>\n    <p class=\"docs-p\">Use OpenCode Zen & Go models directly inside Cursor as your primary coding model:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Cursor Settings -> Models</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>OpenAI Base URL: http://127.0.0.1:8080/v1 (or https://your-worker.workers.dev/v1)\nOpenAI API Key: sk-your-client-key (or dummy key if unauthenticated)\nModel Names: deepseek-v4.1-flash, glm-5.3, kimi-k3, qwen3.8-max</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">2. Claude Code CLI</h2>\n    <p class=\"docs-p\">Point Anthropic's official terminal agent at your local or Cloudflare Worker router:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Terminal Environment</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>export ANTHROPIC_BASE_URL=\"http://127.0.0.1:8080\"\nexport ANTHROPIC_API_KEY=\"sk-your-client-key\"\nexport ANTHROPIC_MODEL=\"claude-haiku-5-5\" # or deepseek-v4.1-flash\nclaude</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">3. Cline, Roo Code & Continue.dev</h2>\n    <p class=\"docs-p\">Select <strong>OpenAI Compatible</strong> or <strong>Anthropic Compatible</strong> as your custom provider:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Extension Settings (JSON)</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>{\n  \"apiProvider\": \"openai\",\n  \"openaiApiBase\": \"http://127.0.0.1:8080/v1\",\n  \"openaiApiKey\": \"sk-your-client-key\",\n  \"openaiModelId\": \"deepseek-v4.1-flash\"\n}</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">4. OpenWebUI, LibreChat & SillyTavern</h2>\n    <p class=\"docs-p\">Configure as an upstream OpenAI-compatible gateway with automatic <code>/v1/models</code> discovery:</p>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>Environment Configuration</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>OPENAI_API_BASE_URL=\"http://127.0.0.1:8080/v1\"\nOPENAI_API_KEY=\"sk-your-client-key\"</code></pre>\n    </div>\n  </div>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">5. 1-Click Docker Self-Hosting (Coolify / Dokploy / Zeabur)</h2>\n    <div class=\"docs-code-block\">\n      <div class=\"docs-code-header\"><span>docker-compose.yml</span><button class=\"docs-code-copy-btn\" title=\"Copy code\" aria-label=\"Copy code\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg></button></div>\n      <pre class=\"docs-code-pre\"><code>services:\n  opencode2api:\n    image: node:26-alpine\n    command: npx -y opencode2api-proxy start\n    ports:\n      - \"8080:8080\"\n      - \"8081:8081\"\n    environment:\n      - OPENCODE_ZEN_KEYS=your-zen-key\n      - OPENCODE_GO_KEYS=your-go-key\n      - ADMIN_USERNAME=admin\n      - ADMIN_PASSWORD=admin\n    restart: unless-stopped</code></pre>\n    </div>\n  </div>\n</div>\n","configuration":"\n<div class=\"docs-article\">\n  <div class=\"docs-breadcrumb\">Documentation / Configuration / Configuration Reference</div>\n  <h1 class=\"docs-title\">Configuration & Environment Variables</h1>\n  <p class=\"docs-p\">Full schema specifications for local daemon and serverless Cloudflare Workers.</p>\n\n  <div class=\"docs-section\">\n    <h2 class=\"docs-h2\">Environment Variables</h2>\n    <table class=\"docs-table\">\n      <thead><tr><th>Variable</th><th>Type</th><th>Description</th></tr></thead>\n      <tbody>\n        <tr><td><code>API_KEY</code></td><td>Secret</td><td>Client authorization bearer token</td></tr>\n        <tr><td><code>OPENCODE_ZEN_KEYS</code></td><td>Secret</td><td>Comma-separated OpenCode Zen API keys</td></tr>\n        <tr><td><code>OPENCODE_GO_KEYS</code></td><td>Secret</td><td>Comma-separated OpenCode Go API keys</td></tr>\n        <tr><td><code>ADMIN_USERNAME</code></td><td>Text</td><td>WebUI dashboard username (default: admin)</td></tr>\n        <tr><td><code>ADMIN_PASSWORD</code></td><td>Secret</td><td>WebUI dashboard password</td></tr>\n        <tr><td><code>WEBUI_PATH</code></td><td>Text</td><td>Custom dashboard path (e.g. /admin)</td></tr>\n        <tr><td><code>CF_API_TOKEN</code></td><td>Secret</td><td>Cloudflare token with Workers Scripts permissions</td></tr>\n        <tr><td><code>KILO_API_KEY</code></td><td>Secret</td><td>Kilo Free Gateway zero-quota key</td></tr>\n      </tbody>\n    </table>\n  </div>\n</div>\n"};
+  
+
+
+const siteState = {
+  route: "landing",
+  docId: "overview",
+  theme: "system",
+  stars: 0,
+  release: null,
+  cfToken: "",
+  cfVerified: false,
+  workerCode: "",
+};
+
+const THEME_ICONS = {
+  system: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>',
+  dark: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>',
+  light: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>'
+};
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function toast(message, isError) {
+  const t = el("toast");
+  if (!t) return;
+  t.textContent = message;
+  t.style.borderColor = isError ? "var(--danger)" : "var(--border)";
+  t.classList.add("visible");
+  setTimeout(() => {
+    t.classList.remove("visible");
+  }, 2800);
+}
+
+async function copyToClipboard(text, label) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    toast((label || "Content") + " copied to clipboard!");
+  } catch (err) {
+    toast("Failed to copy", true);
+  }
+}
+
+function applyTheme(theme) {
+  siteState.theme = theme;
+  try {
+    localStorage.setItem("opencode_theme_preference", theme);
+  } catch (e) {}
+
+  const resolved = theme === "system"
+    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : theme;
+
+  document.documentElement.setAttribute("data-theme", resolved);
+  document.documentElement.setAttribute("data-theme-preference", theme);
+  window.dispatchEvent(new CustomEvent("themechange", { detail: { theme, resolved } }));
+
+  const btn = el("theme-toggle-btn");
+  if (btn) btn.innerHTML = THEME_ICONS[theme] || THEME_ICONS.system;
+
+  const menu = el("theme-combobox-menu");
+  if (menu) {
+    menu.querySelectorAll(".theme-option").forEach((opt) => {
+      const val = opt.getAttribute("data-theme-value");
+      opt.setAttribute("aria-selected", val === theme ? "true" : "false");
+    });
+  }
+
+  document.querySelectorAll(".mobile-theme-btn").forEach((b) => {
+    const val = b.getAttribute("data-theme-value") || b.getAttribute("data-theme");
+    b.classList.toggle("active", val === theme);
+  });
+}
+
+function initThemeSwitcher() {
+  const btn = el("theme-toggle-btn");
+  const menu = el("theme-combobox-menu");
+  if (menu) menu.removeAttribute("hidden");
+
+  const openMenu = () => {
+    if (menu) menu.classList.add("is-open");
+    if (btn) btn.setAttribute("aria-expanded", "true");
+  };
+
+  const closeMenu = () => {
+    if (menu) menu.classList.remove("is-open");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  };
+
+  if (btn && menu) {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menu.classList.contains("is-open")) {
+        closeMenu();
+      } else {
+        openMenu();
+      }
+    });
+
+    document.addEventListener("click", () => {
+      closeMenu();
+    });
+
+    menu.querySelectorAll(".theme-option").forEach((opt) => {
+      opt.addEventListener("click", () => {
+        const val = opt.getAttribute("data-theme-value");
+        if (val) applyTheme(val);
+        closeMenu();
+      });
+    });
+  }
+
+  try {
+    const saved = localStorage.getItem("opencode_theme_preference") || "system";
+    applyTheme(saved);
+  } catch (e) {
+    applyTheme("system");
+  }
+
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (siteState.theme === "system") applyTheme("system");
+  });
+}
+
+
+function initMobileMenu() {
+  const toggleBtn = el("mobile-menu-toggle");
+  const drawer = el("mobile-menu-drawer");
+  if (!toggleBtn || !drawer) return;
+
+  const closeDrawer = () => {
+    toggleBtn.classList.remove("is-open");
+    drawer.classList.remove("is-open");
+    toggleBtn.setAttribute("aria-expanded", "false");
+    drawer.setAttribute("aria-hidden", "true");
+  };
+
+  const toggleDrawer = (e) => {
+    e.stopPropagation();
+    const isOpen = drawer.classList.contains("is-open");
+    if (isOpen) {
+      closeDrawer();
+    } else {
+      toggleBtn.classList.add("is-open");
+      drawer.classList.add("is-open");
+      toggleBtn.setAttribute("aria-expanded", "true");
+      drawer.setAttribute("aria-hidden", "false");
+    }
+  };
+
+  toggleBtn.addEventListener("click", toggleDrawer);
+
+  drawer.querySelectorAll(".mobile-menu-link").forEach((link) => {
+    link.addEventListener("click", () => {
+      closeDrawer();
+    });
+  });
+
+  drawer.querySelectorAll(".mobile-theme-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = btn.getAttribute("data-theme-value") || btn.getAttribute("data-theme");
+      if (val) applyTheme(val);
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!drawer.contains(e.target) && !toggleBtn.contains(e.target)) {
+      closeDrawer();
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 820) {
+      closeDrawer();
+    }
+  });
+}
+
+function parseLocationPath(pathname, hash) {
+  const raw = (pathname || "/").split("?")[0].split("#")[0];
+  const clean = raw.endsWith("/") && raw.length > 1 ? raw.slice(0, -1) : raw;
+  const pathWithoutExt = clean.endsWith(".html") ? clean.slice(0, -5) : clean;
+  if (pathWithoutExt === "/download") return { route: "download", docId: "overview" };
+  if (pathWithoutExt === "/deploy") return { route: "deploy", docId: "overview" };
+  if (pathWithoutExt.startsWith("/docs")) {
+    const sub = pathWithoutExt.slice(5).replace(/^\/+/, "");
+    const cleanSub = sub.endsWith(".html") ? sub.slice(0, -5) : sub;
+    return { route: "docs", docId: cleanSub || "overview" };
+  }
+  if (hash) {
+    const h = hash.replace(/^#/, "").replace(/^\/+/, "");
+    const parts = h.split("/");
+    const first = parts[0] ? parts[0].replace(/\.html$/, "") : "";
+    if (first === "download" || first === "deploy" || first === "docs") {
+      const sub = parts[1] ? parts[1].replace(/\.html$/, "") : "";
+      return { route: first, docId: sub || "overview" };
+    }
+  }
+  return { route: "landing", docId: "overview" };
+}
+
+function initRouter() {
+  const navigate = (pathOrHash, updateHistory = true) => {
+    const loc = parseLocationPath(pathOrHash || window.location.pathname, window.location.hash);
+    siteState.route = loc.route;
+    if (loc.route === "docs" && loc.docId) {
+      siteState.docId = loc.docId;
+    }
+
+    document.body.classList.toggle("is-docs-route", loc.route === "docs");
+    if (loc.route !== "docs") {
+      ["docs-sidebar-toggle", "docs-sidebar", "docs-sidebar-backdrop"].forEach((id) => {
+        const item = el(id);
+        if (item) item.classList.remove("is-open");
+      });
+    }
+
+    ["landing", "download", "deploy", "docs"].forEach((v) => {
+      const viewEl = el(v + "-view");
+      if (viewEl) viewEl.classList.toggle("hidden", v !== loc.route);
+    });
+
+    document.querySelectorAll(".site-nav .nav-link").forEach((link) => {
+      const route = link.getAttribute("data-route");
+      link.classList.toggle("active", route === loc.route);
+    });
+
+    document.querySelectorAll(".mobile-menu-link").forEach((link) => {
+      const navTarget = link.getAttribute("data-navigate") || "";
+      const route = navTarget.replace(/^\/+/, "") || "landing";
+      link.classList.toggle("active", route === loc.route);
+    });
+
+    const routeTitles = {
+      landing: "OpenCode2API — Universal OpenCode AI Gateway",
+      download: "Download — OpenCode2API",
+      deploy: "Deploy to Cloudflare — OpenCode2API",
+      docs: "Documentation — OpenCode2API",
+    };
+    if (loc.route !== "docs") {
+      document.title = routeTitles[loc.route] || routeTitles.landing;
+      const descMeta = document.querySelector('meta[name="description"]');
+      if (descMeta) {
+        descMeta.setAttribute("content", "OpenCode2API - Universal OpenAI, Responses and Anthropic compatible API router for OpenCode Zen and Go models.");
+      }
+    }
+
+    if (loc.route === "docs") {
+      renderDocsContent(siteState.docId);
+    }
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => { window.dispatchEvent(new Event("resize")); }, 60);
+
+    if (updateHistory) {
+      const targetUrl = loc.route === "landing"
+        ? "/"
+        : (loc.route === "docs" ? (loc.docId && loc.docId !== "overview" ? "/docs/" + loc.docId : "/docs") : "/" + loc.route);
+      if (window.location.pathname !== targetUrl) {
+        window.history.pushState(null, "", targetUrl);
+      }
+    }
+  };
+
+  window.addEventListener("popstate", () => {
+    navigate(window.location.pathname, false);
+  });
+
+  document.querySelectorAll("[data-navigate]").forEach((node) => {
+    node.addEventListener("click", (e) => {
+      e.preventDefault();
+      const target = node.getAttribute("data-navigate") || "/";
+      navigate(target, true);
+    });
+  });
+
+  initMobileMenu();
+  navigate(window.location.pathname, false);
+}
+
+
+function initDotGrid() {
+  const canvases = document.querySelectorAll(".dot-grid-canvas");
+  if (!canvases.length) return;
+
+  const VS = `#version 300 es
+  precision highp float;
+  layout(location = 0) in vec2 aCorner;
+  layout(location = 1) in vec4 aMotion;
+  layout(location = 2) in vec2 aState;
+  uniform vec2 uResolution;
+  uniform float uSize, uSwell, uStretch, uGlow;
+  out vec2 vLocal;
+  out float vRadius, vEnergy;
+  void main() {
+    float energy = aState.x;
+    float radius = 0.5 * uSize * aState.y * (1.0 + uSwell * energy);
+    float speed = length(aMotion.zw);
+    float angle = speed > 0.001 ? atan(aMotion.w, aMotion.z) : 0.0;
+    float axis = floor(angle / 1.5707963 + 0.5) * 1.5707963;
+    angle = axis + (angle - axis) * smoothstep(8.0, 70.0, speed);
+    vec2 dir = vec2(cos(angle), sin(angle));
+    float halfLength = min(uSize * 2.0, speed * uStretch * 0.02);
+    float pad = radius * (1.0 + uGlow * energy * 2.5) + 2.0;
+    vec2 local = aCorner * vec2(halfLength + pad, pad);
+    vec2 point = aMotion.xy + dir * local.x + vec2(-dir.y, dir.x) * local.y;
+    vLocal = local;
+    vRadius = radius;
+    vEnergy = energy;
+    vec2 clip = point / uResolution * 2.0 - 1.0;
+    gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+  }`;
+
+  const FS = `#version 300 es
+  precision highp float;
+  in vec2 vLocal;
+  in float vRadius, vEnergy;
+  uniform vec3 uBase, uActive;
+  uniform float uGlow, uOpacity;
+  out vec4 outColor;
+  void main() {
+    float d = length(vLocal) - vRadius;
+    float aa = max(fwidth(d), 0.0001);
+    float body = clamp(0.5 - d / aa, 0.0, 1.0);
+    float halo = uGlow * vEnergy * 0.5 * exp(-max(d, 0.0) / max(vRadius * 1.3, 0.6));
+    float alpha = (body + (1.0 - body) * halo) * uOpacity;
+    vec3 color = mix(uBase, uActive, clamp(vEnergy * 1.2, 0.0, 1.0));
+    outColor = vec4(color * alpha, alpha);
+  }`;
+
+  function createShader(gl, type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+  }
+
+  function setupCanvas(canvas) {
+    const gl = canvas.getContext("webgl2", { alpha: true, depth: false, antialias: false });
+    if (!gl) return;
+
+    const vs = createShader(gl, gl.VERTEX_SHADER, VS);
+    const fs = createShader(gl, gl.FRAGMENT_SHADER, FS);
+    if (!vs || !fs) return;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+
+    const uRes = gl.getUniformLocation(prog, "uResolution");
+    const uSize = gl.getUniformLocation(prog, "uSize");
+    const uSwell = gl.getUniformLocation(prog, "uSwell");
+    const uStretch = gl.getUniformLocation(prog, "uStretch");
+    const uGlow = gl.getUniformLocation(prog, "uGlow");
+    const uBase = gl.getUniformLocation(prog, "uBase");
+    const uActive = gl.getUniformLocation(prog, "uActive");
+    const uOpacity = gl.getUniformLocation(prog, "uOpacity");
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const cornerBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const instBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16);
+    gl.vertexAttribDivisor(2, 1);
+    gl.bindVertexArray(null);
+
+    const CFG = { dotSize: 2, gap: 10, base: [0.25, 0.25, 0.27], active: [1.0, 1.0, 1.0], proximity: 80, strength: 1.2, bounce: 0.6, tension: 0.4, returnDur: 0.8, swell: 0.8, stretch: 0.5, glow: 0.6, opacity: 1.0 };
+    const view = { w: 0, h: 0 };
+    const grid = { count: 0, cols: 0, rows: 0, cell: 1 };
+    let rest = new Float32Array(0), offset = new Float32Array(0), velocity = new Float32Array(0);
+    let force = new Float32Array(0), next = new Float32Array(0), wave = new Float32Array(0);
+    let energy = new Float32Array(0), inst = new Float32Array(0);
+    const ptr = { x: 0, y: 0, vx: 0, vy: 0, time: 0, inside: false, presence: 0 };
+    const shocks = [];
+    let raf = 0, lastTime = 0, wakeUntil = performance.now() + 2000;
+
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      view.w = Math.max(1, Math.round(rect.width));
+      view.h = Math.max(1, Math.round(rect.height));
+      canvas.width = Math.round(view.w * dpr);
+      canvas.height = Math.round(view.h * dpr);
+      const cell = Math.max(2, CFG.dotSize + CFG.gap);
+      const cols = Math.max(1, Math.floor((view.w + CFG.gap) / cell));
+      const rows = Math.max(1, Math.floor((view.h + CFG.gap) / cell));
+      const startX = (view.w - (cols * cell - CFG.gap)) / 2 + CFG.dotSize / 2;
+      const startY = (view.h - (rows * cell - CFG.gap)) / 2 + CFG.dotSize / 2;
+      const cnt = cols * rows;
+      rest = new Float32Array(cnt * 2);
+      offset = new Float32Array(cnt * 2);
+      velocity = new Float32Array(cnt * 2);
+      force = new Float32Array(cnt * 2);
+      next = new Float32Array(cnt * 2);
+      wave = new Float32Array(cnt * 4);
+      energy = new Float32Array(cnt);
+      inst = new Float32Array(cnt * 6);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = (r * cols + c) * 2;
+          rest[idx] = startX + c * cell;
+          rest[idx + 1] = startY + r * cell;
+        }
+      }
+      grid.count = cnt; grid.cols = cols; grid.rows = rows; grid.cell = cell;
+      gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+      wake();
+    }
+
+    function step(dt, now) {
+      const zeta = 1 - 0.85 * CFG.bounce, omega = 4 / (zeta * Math.max(0.2, CFG.returnDur));
+      const stiffness = omega * omega, damping = 2 * zeta * omega;
+      const spd = Math.hypot(ptr.vx, ptr.vy);
+      const drive = ptr.inside ? 6500 * Math.tanh(spd / 900) * CFG.strength : 0;
+      const dirX = spd > 0.001 ? ptr.vx / spd : 0, dirY = spd > 0.001 ? ptr.vy / spd : 0;
+      const activeShocks = shocks.map(s => {
+        const front = ((now - s.start) / 1000) * 650, p = Math.max(0, 1 - front / 280);
+        return { ...s, front, amp: p * p * (3 - 2 * p) * 4 * grid.cell * 0.24 };
+      });
+      for (let i = 0; i < grid.count; i++) {
+        const idx = i * 2, rx = rest[idx], ry = rest[idx + 1];
+        let ax = 0, ay = 0;
+        if (drive > 0) {
+          const ex = rx + offset[idx] - ptr.x, ey = ry + offset[idx + 1] - ptr.y, d = Math.hypot(ex, ey);
+          if (d < CFG.proximity) {
+            const t = 1 - d / CFG.proximity, w = t * t * (3 - 2 * t) * drive;
+            ax += w * (dirX + (d > 0.001 ? ex / d : 0) * 0.6);
+            ay += w * (dirY + (d > 0.001 ? ey / d : 0) * 0.6);
+          }
+        }
+        let wx = 0, wy = 0, wvx = 0, wvy = 0;
+        for (const sh of activeShocks) {
+          if (sh.amp <= 0) continue;
+          const ex = rx - sh.x, ey = ry - sh.y, d = Math.hypot(ex, ey);
+          const u = (d - sh.front) / (grid.cell * 1.4);
+          if (Math.abs(u) < 3 && d > 0.001) {
+            const nx = ex / d, ny = ey / d, prof = Math.exp(-u * u), push = sh.amp * prof;
+            const rate = ((sh.amp * 2 * u * prof) / (grid.cell * 1.4)) * 650;
+            wx += nx * push; wy += ny * push; wvx += nx * rate; wvy += ny * rate;
+            ax += nx * push * stiffness * 0.35; ay += ny * push * stiffness * 0.35;
+          }
+        }
+        force[idx] = ax; force[idx + 1] = ay;
+        const wt = i * 4; wave[wt] = wx; wave[wt + 1] = wy; wave[wt + 2] = wvx; wave[wt + 3] = wvy;
+      }
+      const steps = 4, h = dt / steps;
+      for (let n = 0; n < steps; n++) {
+        for (let row = 0; row < grid.rows; row++) {
+          for (let col = 0; col < grid.cols; col++) {
+            const idx = (row * grid.cols + col) * 2;
+            next[idx] = velocity[idx] + (force[idx] - stiffness * offset[idx] - damping * velocity[idx]) * h;
+            next[idx + 1] = velocity[idx + 1] + (force[idx + 1] - stiffness * offset[idx + 1] - damping * velocity[idx + 1]) * h;
+          }
+        }
+        for (let i = 0; i < offset.length; i++) { velocity[i] = next[i]; offset[i] += velocity[i] * h; }
+      }
+      for (let i = 0; i < grid.count; i++) {
+        const idx = i * 2, wt = i * 4;
+        energy[i] = Math.min(1, (Math.hypot(velocity[idx] + wave[wt + 2], velocity[idx + 1] + wave[wt + 3]) / 380) * 0.85 + (Math.hypot(offset[idx] + wave[wt], offset[idx + 1] + wave[wt + 1]) / (grid.cell * 2.2)) * 0.35);
+      }
+      for (let i = shocks.length - 1; i >= 0; i--) { if (activeShocks[i].front > 320) shocks.splice(i, 1); }
+      const decay = 1 - Math.exp(-dt / 0.08);
+      ptr.vx -= ptr.vx * decay; ptr.vy -= ptr.vy * decay;
+      ptr.presence += ((ptr.inside ? 1 : 0) - ptr.presence) * (1 - Math.exp(-dt / 0.2));
+    }
+
+    function render() {
+      for (let i = 0; i < grid.count; i++) {
+        const idx = i * 2, wt = i * 4;
+        const x = rest[idx] + offset[idx] + wave[wt], y = rest[idx + 1] + offset[idx + 1] + wave[wt + 1];
+        let glow = energy[i];
+        if (ptr.presence > 0.001) {
+          const d = Math.hypot(x - ptr.x, y - ptr.y);
+          if (d < CFG.proximity) { const t = 1 - d / CFG.proximity; glow = Math.max(glow, t * t * (3 - 2 * t) * 0.5 * ptr.presence); }
+        }
+        const t = i * 6;
+        inst[t] = x; inst[t + 1] = y; inst[t + 2] = velocity[idx] + wave[wt + 2]; inst[t + 3] = velocity[idx + 1] + wave[wt + 3];
+        inst[t + 4] = glow; inst[t + 5] = 1.0;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(prog);
+      gl.uniform2f(uRes, view.w, view.h);
+      gl.uniform1f(uSize, CFG.dotSize);
+      gl.uniform1f(uSwell, CFG.swell);
+      gl.uniform1f(uStretch, CFG.stretch);
+      gl.uniform1f(uGlow, CFG.glow);
+      const isLight = document.documentElement.getAttribute("data-theme") === "light";
+      gl.uniform3fv(uBase, isLight ? [0.42, 0.42, 0.45] : CFG.base);
+      gl.uniform3fv(uActive, isLight ? [0.0, 0.0, 0.0] : CFG.active);
+      gl.uniform1f(uOpacity, CFG.opacity);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, grid.count);
+      gl.bindVertexArray(null);
+    }
+
+    function frame(now) {
+      raf = 0;
+      if (document.hidden) return;
+      const dt = Math.min(0.05, (now - lastTime) / 1000 || 0);
+      lastTime = now;
+      step(dt, now);
+      render();
+      if (now < wakeUntil || shocks.length > 0 || ptr.inside || Math.abs(ptr.vx) > 0.5) {
+        raf = requestAnimationFrame(frame);
+      }
+    }
+
+    function wake() {
+      wakeUntil = performance.now() + 2000;
+      if (!raf) { lastTime = performance.now(); raf = requestAnimationFrame(frame); }
+    }
+
+    function onPointerMove(e) {
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      const inside = px >= -50 && px <= rect.width + 50 && py >= 0 && py <= rect.height;
+      const now = performance.now();
+      if (inside && ptr.inside && ptr.time) {
+        const dt = Math.max(4, now - ptr.time) / 1000;
+        ptr.vx += ((px - ptr.x) / dt - ptr.vx) * 0.6;
+        ptr.vy += ((py - ptr.y) / dt - ptr.vy) * 0.6;
+      } else {
+        ptr.vx = 0; ptr.vy = 0;
+      }
+      ptr.x = px; ptr.y = py; ptr.time = now; ptr.inside = inside;
+      if (inside) wake();
+    }
+
+    function onPointerDown(e) {
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      if (px >= -30 && px <= rect.width + 30 && py >= 0 && py <= rect.height) {
+        shocks.push({ x: px, y: py, start: performance.now() });
+        if (shocks.length > 5) shocks.shift();
+        wake();
+      }
+    }
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+    window.addEventListener("themechange", wake);
+    if (window.ResizeObserver) { new ResizeObserver(resize).observe(canvas); }
+
+    resize();
+  }
+
+  canvases.forEach(setupCanvas);
+}
+
+
+function detectUserPlatform() {
+  const ua = (navigator.userAgent || "").toLowerCase();
+  const platform = (navigator.platform || "").toLowerCase();
+  if (ua.includes("android") || ua.includes("iphone") || ua.includes("ipad")) return { os: "Windows", key: "win" };
+  if (platform.includes("mac") || ua.includes("macintosh") || ua.includes("mac os")) return { os: "macOS", key: "mac" };
+  if (platform.includes("linux") || ua.includes("linux")) return { os: "Linux", key: "linux" };
+  return { os: "Windows", key: "win" };
+}
+
+async function fetchGitHubStars() {
+  const starsEl = el("github-stars-count");
+  if (!starsEl) return;
+  try {
+    const cached = sessionStorage.getItem("opencode_gh_stars");
+    if (cached) { starsEl.textContent = cached; return; }
+    const resp = await fetch("https://api.github.com/repos/IMROVOID/OpenCode2API");
+    if (resp.ok) {
+      const data = await resp.json();
+      const count = Number(data.stargazers_count) || 0;
+      const formatted = count >= 1000 ? (count / 1000).toFixed(1) + "k" : String(count);
+      starsEl.textContent = formatted;
+      sessionStorage.setItem("opencode_gh_stars", formatted);
+    } else {
+      starsEl.textContent = "★";
+    }
+  } catch (err) {
+    starsEl.textContent = "★";
+  }
+}
+
+function initLandingView() {
+  let detected = detectUserPlatform();
+  const labelEl = el("hero-download-label");
+  if (labelEl) labelEl.textContent = "Download for " + detected.os;
+
+  const heroDlBtn = el("btn-hero-download");
+  if (heroDlBtn) {
+    heroDlBtn.addEventListener("click", () => {
+      const navLink = document.querySelector('[data-navigate="/download"]');
+      if (navLink) navLink.click();
+      else window.history.pushState(null, "", "/download");
+    });
+  }
+
+  const toggleBtn = el("btn-hero-download-toggle");
+  const menuEl = el("hero-platform-menu");
+  if (toggleBtn && menuEl) {
+    menuEl.removeAttribute("hidden");
+
+    const openMenu = () => {
+      menuEl.classList.add("is-open");
+      toggleBtn.setAttribute("aria-expanded", "true");
+    };
+
+    const closeMenu = () => {
+      menuEl.classList.remove("is-open");
+      toggleBtn.setAttribute("aria-expanded", "false");
+    };
+
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menuEl.classList.contains("is-open")) {
+        closeMenu();
+      } else {
+        openMenu();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!toggleBtn.contains(e.target) && !menuEl.contains(e.target)) {
+        closeMenu();
+      }
+    });
+
+    menuEl.querySelectorAll(".platform-menu-item").forEach((item) => {
+      item.addEventListener("click", () => {
+        const plat = item.getAttribute("data-platform");
+        if (plat === "mac") detected = { os: "macOS", key: "mac" };
+        else if (plat === "linux") detected = { os: "Linux", key: "linux" };
+        else detected = { os: "Windows", key: "win" };
+        if (labelEl) labelEl.textContent = "Download for " + detected.os;
+        closeMenu();
+        const navLink = document.querySelector('[data-navigate="/download"]');
+        if (navLink) navLink.click();
+        else window.history.pushState(null, "", "/download");
+      });
+    });
+  }
+
+  const heroDeployBtn = el("btn-hero-deploy");
+  if (heroDeployBtn) {
+    heroDeployBtn.addEventListener("click", () => {
+      const navLink = document.querySelector('[data-navigate="/deploy"]');
+      if (navLink) navLink.click();
+      else window.history.pushState(null, "", "/deploy");
+    });
+  }
+
+  const copyQuickstart = el("btn-copy-quickstart");
+  if (copyQuickstart) {
+    copyQuickstart.addEventListener("click", async () => {
+      await copyToClipboard("npm install -g opencode2api-proxy", "Command");
+      copyQuickstart.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      setTimeout(() => {
+        copyQuickstart.innerHTML = '<svg class="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+      }, 1500);
+    });
+  }
+
+  fetchGitHubStars();
+}
+
+
+const FALLBACK_VERSION = "1.2.0";
+const REPO_SLUG = "IMROVOID/OpenCode2API";
+
+async function fetchLatestRelease() {
+  const tagEl = el("download-release-tag");
+  const fallbackUrl = "https://github.com/" + REPO_SLUG + "/releases/latest";
+
+  try {
+    const cached = sessionStorage.getItem("opencode_latest_release");
+    let releaseData = cached ? JSON.parse(cached) : null;
+
+    if (!releaseData) {
+      const resp = await fetch("https://api.github.com/repos/" + REPO_SLUG + "/releases/latest");
+      if (resp.ok) {
+        releaseData = await resp.json();
+        sessionStorage.setItem("opencode_latest_release", JSON.stringify(releaseData));
+      }
+    }
+
+    if (releaseData) {
+      siteState.release = releaseData;
+      const tag = releaseData.tag_name || ("v" + FALLBACK_VERSION);
+      if (tagEl) tagEl.textContent = tag;
+      updateAssetLinks(releaseData);
+      return;
+    }
+  } catch (err) {}
+
+  if (tagEl) tagEl.textContent = "v" + FALLBACK_VERSION;
+  updateAssetLinks(null);
+}
+
+function updateAssetLinks(release) {
+  const version = release?.tag_name?.replace(/^v/, "") || FALLBACK_VERSION;
+  const baseUrl = "https://github.com/" + REPO_SLUG + "/releases/download/v" + version + "/";
+
+  const targets = [
+    { id: "dl-win-x64", file: "opencode2api-proxy-v" + version + "-win-x64.zip" },
+    { id: "dl-win-arm64", file: "opencode2api-proxy-v" + version + "-win-arm64.zip" },
+    { id: "dl-linux-x64", file: "opencode2api-proxy-v" + version + "-linux-x64.zip" },
+    { id: "dl-linux-arm64", file: "opencode2api-proxy-v" + version + "-linux-arm64.zip" },
+    { id: "dl-mac-arm64", file: "opencode2api-proxy-v" + version + "-macos-arm64.zip" },
+    { id: "dl-mac-x64", file: "opencode2api-proxy-v" + version + "-macos-x64.zip" },
+  ];
+
+  targets.forEach((t) => {
+    const btn = el(t.id);
+    if (btn) {
+      btn.href = baseUrl + t.file;
+      btn.target = "_blank";
+      btn.rel = "noopener noreferrer";
+    }
+  });
+
+  const workerDl = el("dl-worker-script");
+  if (workerDl) {
+    workerDl.href = "https://github.com/" + REPO_SLUG + "/releases/latest/download/worker.js";
+    workerDl.target = "_blank";
+    workerDl.rel = "noopener noreferrer";
+  }
+}
+
+function initDownloadView() {
+  const detected = detectUserPlatform();
+  const cardMap = {
+    win: "platform-card-win",
+    mac: "platform-card-mac",
+    linux: "platform-card-linux",
+  };
+
+  const cardId = cardMap[detected.key];
+  if (cardId) {
+    const cardEl = el(cardId);
+    if (cardEl) {
+      cardEl.classList.add("detected");
+      const pill = document.createElement("div");
+      pill.className = "detected-pill";
+      pill.textContent = "Your OS";
+      cardEl.appendChild(pill);
+    }
+  }
+
+  const copyNpmBtn = el("btn-copy-npm-install");
+  if (copyNpmBtn) {
+    copyNpmBtn.addEventListener("click", () => {
+      copyToClipboard("npm install -g opencode2api-proxy", "Command");
+      const orig = copyNpmBtn.innerHTML;
+      copyNpmBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      setTimeout(() => { copyNpmBtn.innerHTML = orig; }, 1500);
+    });
+  }
+
+  const copyNpxBtn = el("btn-copy-npx-run");
+  if (copyNpxBtn) {
+    copyNpxBtn.addEventListener("click", () => {
+      copyToClipboard("npx opencode2api-proxy start", "Command");
+      const orig = copyNpxBtn.innerHTML;
+      copyNpxBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      setTimeout(() => { copyNpxBtn.innerHTML = orig; }, 1500);
+    });
+  }
+
+  const copyWorkerBtn = el("btn-copy-worker-script");
+  if (copyWorkerBtn) {
+    copyWorkerBtn.addEventListener("click", async () => {
+      const orig = copyWorkerBtn.innerHTML;
+      const setCheckmark = () => {
+        copyWorkerBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        setTimeout(() => { copyWorkerBtn.innerHTML = orig; }, 1500);
+      };
+      try {
+        const resp = await fetch("https://raw.githubusercontent.com/" + REPO_SLUG + "/main/worker.js");
+        if (resp.ok) {
+          const code = await resp.text();
+          await copyToClipboard(code, "worker.js");
+          setCheckmark();
+          return;
+        }
+      } catch (err) {}
+      copyToClipboard("https://github.com/" + REPO_SLUG + "/releases/latest/download/worker.js", "Worker link");
+      setCheckmark();
+    });
+  }
+
+  fetchLatestRelease();
+}
+
+
+function renderDeployResult(data) {
+  const container = el("deploy-result-container");
+  if (!container) return;
+
+  const scriptName = data.script_name || siteState.cfScriptName || "opencode2api-proxy";
+  const accountId = data.account_id || siteState.cfAccountId || "";
+  const sub = data.subdomain || siteState.cfSubdomain || "";
+  const workerUrl = data.worker_url || (sub ? ("https://" + scriptName + "." + sub + ".workers.dev") : ("https://" + scriptName + ".workers.dev"));
+  const webuiPath = data.webui_path || "/dashboard";
+  const panelUrl = data.dashboard_url || (workerUrl ? (workerUrl + webuiPath) : "");
+  const apiUrl = data.api_url || (workerUrl ? (workerUrl + "/v1") : "");
+  const cfDashUrl = data.cf_dashboard_url || (accountId ? ("https://dash.cloudflare.com/" + accountId + "/workers-and-pages") : "https://dash.cloudflare.com");
+
+  container.innerHTML = (
+    '<div class="deploy-result-card">' +
+      '<div class="result-header">' +
+        '<div class="result-status-pill">' +
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>' +
+          '<span>Worker Deployed Successfully</span>' +
+        '</div>' +
+        '<span class="result-worker-tag">' + escapeHtml(scriptName) + ' // Cloudflare Workers</span>' +
+      '</div>' +
+
+      '<div class="result-row">' +
+        '<div class="result-label">Worker Public URL</div>' +
+        '<div class="result-value-bar">' +
+          '<a class="result-link" href="' + escapeHtml(workerUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(workerUrl) + '</a>' +
+          '<div class="result-actions">' +
+            '<button class="result-icon-btn btn-copy-res" data-text="' + escapeHtml(workerUrl) + '" title="Copy Worker URL" aria-label="Copy Worker URL">' +
+              '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button>' +
+            '<a class="result-link-btn" href="' + escapeHtml(workerUrl) + '" target="_blank" rel="noopener noreferrer">Open ↗</a>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="result-row">' +
+        '<div class="result-label">Control Panel (WebUI)</div>' +
+        '<div class="result-value-bar">' +
+          '<a class="result-link" href="' + escapeHtml(panelUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(panelUrl) + '</a>' +
+          '<div class="result-actions">' +
+            '<button class="result-icon-btn btn-copy-res" data-text="' + escapeHtml(panelUrl) + '" title="Copy Panel URL" aria-label="Copy Panel URL">' +
+              '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button>' +
+            '<a class="result-link-btn primary" href="' + escapeHtml(panelUrl) + '" target="_blank" rel="noopener noreferrer">Open WebUI ↗</a>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="result-row">' +
+        '<div class="result-label">API Base URL (OpenAI / Claude SDKs)</div>' +
+        '<div class="result-value-bar">' +
+          '<code class="result-code">' + escapeHtml(apiUrl) + '</code>' +
+          '<div class="result-actions">' +
+            '<button class="result-icon-btn btn-copy-res" data-text="' + escapeHtml(apiUrl) + '" title="Copy Base URL" aria-label="Copy Base URL">' +
+              '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="result-info-box">' +
+        '<div class="result-info-title">Next Steps & Security</div>' +
+        '<ul class="result-info-list">' +
+          '<li><strong>Create Admin Account:</strong> Click <a href="' + escapeHtml(panelUrl) + '" target="_blank" rel="noopener noreferrer">Open WebUI ↗</a> to set your admin username and password.</li>' +
+          '<li><strong>Secret WebUI Path:</strong> Control Panel is secured at <code>' + escapeHtml(webuiPath) + '</code>. Keep this link private.</li>' +
+          '<li><strong>Configure Models:</strong> Open your <a href="' + escapeHtml(panelUrl) + '" target="_blank" rel="noopener noreferrer">Control Panel</a> to add provider keys, auto-discover models, and test chats.</li>' +
+          '<li><strong>Client Integration:</strong> Paste <code>' + escapeHtml(apiUrl) + '</code> as Base URL into Cursor, Claude Code, Cline, or OpenCode.</li>' +
+        '</ul>' +
+      '</div>' +
+    '</div>'
+  );
+
+  container.classList.remove("hidden");
+
+  container.querySelectorAll(".btn-copy-res").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const text = btn.getAttribute("data-text");
+      if (text) {
+        copyToClipboard(text, "URL");
+      }
+    });
+  });
+
+  container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+
+const WORKER_RAW_URL = "https://raw.githubusercontent.com/IMROVOID/OpenCode2API/master/worker/worker.js";
+const DEPLOY_BACKEND_URL = "https://opencode-deploy.roham-andarzgou.workers.dev";
+
+function getDeployApiUrl(path) {
+  const host = (typeof window !== "undefined" && window.location) ? window.location.hostname : "";
+  if (host === "localhost" || host === "127.0.0.1" || host === "oc.alicarryme.kdns.fr" || (host.endsWith(".workers.dev") && host !== "opencode-deploy.roham-andarzgou.workers.dev")) {
+    return path;
+  }
+  return DEPLOY_BACKEND_URL + path;
+}
+
+async function fetchWorkerScriptCode() {
+  const viewer = el("fallback-worker-code");
+  if (!viewer) return;
+
+  try {
+    viewer.textContent = "// Loading worker bundle...";
+    let resp = await fetch(getDeployApiUrl("/worker.js")).catch(() => null);
+    if (!resp || !resp.ok) {
+      resp = await fetch("/worker.js").catch(() => null);
+    }
+    if (!resp || !resp.ok) {
+      resp = await fetch(WORKER_RAW_URL).catch(() => null);
+    }
+    if (resp && resp.ok) {
+      siteState.workerCode = await resp.text();
+      viewer.textContent = siteState.workerCode;
+      return;
+    }
+  } catch (err) {}
+
+  viewer.textContent = "// Could not fetch worker.js automatically.\n// Deploy via 1-Click: https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API\n// Or run in terminal: git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy";
+}
+
+async function verifyTokenInput(token) {
+  const statusEl = el("deploy-token-status");
+  const deployBtn = el("btn-auto-deploy");
+  if (!statusEl) return;
+
+  if (!token) {
+    statusEl.innerHTML = "";
+    if (deployBtn) deployBtn.disabled = true;
+    return;
+  }
+
+  const clean = token.trim();
+  if (clean.length < 16) {
+    siteState.cfVerified = false;
+    statusEl.innerHTML = '<span class="deploy-status-badge bad">✗ Token too short (' + clean.length + ' chars)</span>';
+    if (deployBtn) deployBtn.disabled = true;
+    return;
+  }
+
+  statusEl.innerHTML = '<span class="deploy-status-badge">Checking token...</span>';
+
+  try {
+    const url = getDeployApiUrl("/api/update/verify-token");
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_token: clean })
+    }).catch((err) => {
+      throw new Error("Network error contacting deploy service: " + (err.message || "Failed to fetch"));
+    });
+
+    const isJson = (resp.headers.get("content-type") || "").includes("application/json");
+    const data = isJson ? await resp.json() : null;
+
+    if (resp.ok && data && data.valid) {
+      siteState.cfVerified = true;
+      siteState.cfAccountId = data.account_id;
+      siteState.cfScriptName = data.script_name || "opencode2api-proxy";
+      siteState.cfSubdomain = data.subdomain;
+      siteState.cfWorkerUrl = data.worker_url;
+      const displayId = data.subdomain ? (data.subdomain + ".workers.dev") : (data.account_id ? data.account_id.slice(0, 8) + "..." : "active");
+      statusEl.innerHTML = '<span class="deploy-status-badge ok">✓ Token verified (' + escapeHtml(displayId) + ')</span>';
+      if (deployBtn) deployBtn.disabled = false;
+      return;
+    }
+
+    siteState.cfVerified = false;
+    const errorMsg = (data && data.error) ? data.error : ("Token verification failed (HTTP " + resp.status + ")");
+    statusEl.innerHTML = '<span class="deploy-status-badge bad">✗ ' + escapeHtml(errorMsg) + '</span>';
+    if (deployBtn) deployBtn.disabled = true;
+  } catch (err) {
+    siteState.cfVerified = false;
+    statusEl.innerHTML = '<span class="deploy-status-badge bad">✗ ' + escapeHtml(err.message || "Invalid token") + '</span>';
+    if (deployBtn) deployBtn.disabled = true;
+  }
+}
+
+function initDeployView() {
+  const tokenInput = el("cf-deploy-token");
+  let timer = null;
+
+  if (tokenInput) {
+    tokenInput.addEventListener("input", (e) => {
+      const val = e.target.value.trim();
+      siteState.cfToken = val;
+      clearTimeout(timer);
+      timer = setTimeout(() => { verifyTokenInput(val); }, 350);
+    });
+  }
+
+  const pasteBtn = el("btn-paste-token");
+  if (pasteBtn && tokenInput) {
+    pasteBtn.addEventListener("click", async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          tokenInput.value = text.trim();
+          siteState.cfToken = text.trim();
+          verifyTokenInput(text.trim());
+          toast("Token pasted from clipboard");
+        }
+      } catch (err) {
+        toast("Clipboard access denied or empty", true);
+      }
+    });
+  }
+
+  const copyWranglerBtn = el("btn-copy-wrangler-deploy");
+  if (copyWranglerBtn) {
+    copyWranglerBtn.addEventListener("click", () => {
+      copyToClipboard("git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy", "Command");
+      const orig = copyWranglerBtn.innerHTML;
+      copyWranglerBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+      setTimeout(() => { copyWranglerBtn.innerHTML = orig; }, 1500);
+    });
+  }
+
+  const deployBtn = el("btn-auto-deploy");
+  if (deployBtn) {
+    deployBtn.addEventListener("click", async () => {
+      const token = (siteState.cfToken || (el("cf-deploy-token")?.value || "")).trim();
+      if (!token) {
+        toast("Please paste your Cloudflare API token first", true);
+        return;
+      }
+
+      deployBtn.textContent = "Deploying...";
+      deployBtn.disabled = true;
+      const statusEl = el("deploy-token-status");
+      if (statusEl) {
+        statusEl.innerHTML = '<span class="deploy-status-badge">Deploying worker script to Cloudflare...</span>';
+      }
+
+      try {
+        if (!siteState.workerCode) {
+          await fetchWorkerScriptCode();
+        }
+
+        const randBytes = new Uint8Array(4);
+        crypto.getRandomValues(randBytes);
+        let randSuffix = "";
+        for (const b of randBytes) randSuffix += b.toString(16).padStart(2, "0");
+        const randomWebuiPath = "/dashboard-" + randSuffix;
+
+        const url = getDeployApiUrl("/api/update/apply");
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_token: token,
+            script_name: siteState.cfScriptName || "opencode2api-proxy",
+            account_id: siteState.cfAccountId || undefined,
+            worker_code: siteState.workerCode || undefined,
+            webui_path: randomWebuiPath
+          })
+        }).catch((err) => {
+          throw new Error("Network error contacting deploy service: " + (err.message || "Failed to fetch"));
+        });
+
+        const isJson = (resp.headers.get("content-type") || "").includes("application/json");
+        const data = isJson ? await resp.json() : null;
+
+        if (resp.ok && data && (data.updated || data.success)) {
+          toast(data.message || "Successfully deployed to Cloudflare!", false);
+          if (statusEl) {
+            statusEl.innerHTML = '<span class="deploy-status-badge ok">✓ Successfully deployed opencode2api-proxy to Cloudflare!</span>';
+          }
+          renderDeployResult(data);
+          return;
+        }
+
+        const errMsg = (data && data.error) ? data.error : ("Deployment failed (HTTP " + resp.status + ")");
+        throw new Error(errMsg);
+      } catch (err) {
+        toast("Deployment failed: " + err.message, true);
+        if (statusEl) {
+          statusEl.innerHTML = '<span class="deploy-status-badge bad">✗ ' + escapeHtml(err.message) + '</span>';
+        }
+      } finally {
+        deployBtn.textContent = "Deploy Worker";
+        deployBtn.disabled = false;
+      }
+    });
+  }
+
+  const copyWorkerBtn = el("btn-copy-worker-code");
+  if (copyWorkerBtn) {
+    copyWorkerBtn.addEventListener("click", () => siteState.workerCode ? copyToClipboard(siteState.workerCode, "Worker Script") : toast("Script still loading...", true));
+  }
+
+  const dlWorkerBtn = el("btn-dl-fallback-worker");
+  if (dlWorkerBtn) {
+    dlWorkerBtn.addEventListener("click", () => {
+      if (!siteState.workerCode) return window.open("https://github.com/IMROVOID/OpenCode2API/releases/latest/download/worker.js", "_blank");
+      const url = URL.createObjectURL(new Blob([siteState.workerCode], { type: "application/javascript" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = "worker.js"; a.click();
+      URL.revokeObjectURL(url);
+      toast("worker.js downloaded", false);
+    });
+  }
+
+  fetchWorkerScriptCode();
+}
+
+
+function renderDocsSidebar() {
+  const nav = el("docs-nav");
+  if (!nav || !window.DOCS_SECTIONS) return;
+
+  let html = "";
+  window.DOCS_SECTIONS.forEach((group) => {
+    html += '<div class="docs-nav-category">' + escapeHtml(group.category) + '</div>';
+    group.items.forEach((item) => {
+      const activeClass = item.id === siteState.docId ? " active" : "";
+      html += (
+        '<button class="docs-nav-item' + activeClass + '" data-doc-id="' + escapeHtml(item.id) + '">' +
+        '<span>' + escapeHtml(item.title) + '</span>' +
+        '</button>'
+      );
+    });
+  });
+
+  nav.innerHTML = html;
+
+  nav.querySelectorAll(".docs-nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-doc-id");
+      if (id) {
+        siteState.docId = id;
+        const targetPath = id === "overview" ? "/docs" : "/docs/" + id;
+        if (window.location.pathname !== targetPath) {
+          window.history.pushState(null, "", targetPath);
+        }
+        renderDocsContent(id);
+        closeDocsMobileSidebar();
+      }
+    });
+  });
+}
+
+function renderDocsContent(docId) {
+  const main = el("docs-article");
+  if (!main || !window.DOCS_MAP) return;
+
+  if (siteState.route === "docs") {
+    const meta = (window.DOCS_METADATA || []).find((m) => m.id === docId);
+    const docTitle = meta ? meta.title : "Documentation";
+    document.title = docTitle + " — OpenCode2API Documentation";
+    const descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta && meta) {
+      descMeta.setAttribute("content", meta.title + " technical documentation and reference for OpenCode2API.");
+    }
+  }
+
+  const content = window.DOCS_MAP[docId] || window.DOCS_MAP["overview"] || "";
+  main.innerHTML = content;
+
+  const nav = el("docs-nav");
+  if (nav) {
+    nav.querySelectorAll(".docs-nav-item").forEach((btn) => {
+      const id = btn.getAttribute("data-doc-id");
+      btn.classList.toggle("active", id === docId);
+    });
+  }
+
+  main.querySelectorAll(".docs-code-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const block = btn.closest(".docs-code-block");
+      const code = block ? block.querySelector("code")?.textContent || "" : "";
+      if (code) {
+        copyToClipboard(code.trim(), "Code snippet");
+        const originalHtml = btn.innerHTML;
+        btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        setTimeout(() => { btn.innerHTML = originalHtml; }, 1500);
+      }
+    });
+  });
+}
+
+function initDocsSearch() {
+  const searchInput = el("docs-search");
+  if (!searchInput || !window.DOCS_METADATA) return;
+
+  const kbd = el("docs-search-shortcut");
+  if (kbd) {
+    const isMac = typeof navigator !== "undefined" && /(Mac|iPhone|iPod|iPad)/i.test(navigator.userAgent || "");
+    kbd.textContent = isMac ? "⌘K" : "Ctrl K";
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      const input = el("docs-search");
+      if (input && siteState.route === "docs") {
+        e.preventDefault();
+        input.focus();
+        input.select();
+      }
+    }
+  });
+
+  searchInput.addEventListener("input", (e) => {
+    const q = e.target.value.toLowerCase().trim();
+    const nav = el("docs-nav");
+    if (!nav) return;
+
+    if (!q) {
+      renderDocsSidebar();
+      return;
+    }
+
+    const filtered = window.DOCS_METADATA.filter((m) => {
+      if (m.title.toLowerCase().includes(q)) return true;
+      if (m.keywords.some((k) => k.toLowerCase().includes(q))) return true;
+      return false;
+    });
+
+    let html = '<div class="docs-nav-category">Search Results (' + filtered.length + ')</div>';
+    filtered.forEach((item) => {
+      const activeClass = item.id === siteState.docId ? " active" : "";
+      html += (
+        '<button class="docs-nav-item' + activeClass + '" data-doc-id="' + escapeHtml(item.id) + '">' +
+        '<span>' + escapeHtml(item.title) + '</span>' +
+        '</button>'
+      );
+    });
+
+    nav.innerHTML = html;
+
+    nav.querySelectorAll(".docs-nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-doc-id");
+        if (id) {
+          siteState.docId = id;
+          const targetPath = id === "overview" ? "/docs" : "/docs/" + id;
+          if (window.location.pathname !== targetPath) {
+            window.history.pushState(null, "", targetPath);
+          }
+          renderDocsContent(id);
+          closeDocsMobileSidebar();
+        }
+      });
+    });
+  });
+}
+
+function closeDocsMobileSidebar() {
+  const toggleBtn = el("docs-sidebar-toggle");
+  const sidebar = el("docs-sidebar");
+  const backdrop = el("docs-sidebar-backdrop");
+  if (toggleBtn) {
+    toggleBtn.classList.remove("is-open");
+    toggleBtn.setAttribute("aria-expanded", "false");
+  }
+  if (sidebar) sidebar.classList.remove("is-open");
+  if (backdrop) backdrop.classList.remove("is-open");
+}
+
+function initDocsSidebarMobile() {
+  const toggleBtn = el("docs-sidebar-toggle");
+  const sidebar = el("docs-sidebar");
+  const backdrop = el("docs-sidebar-backdrop");
+  if (!toggleBtn || !sidebar) return;
+
+  toggleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isOpen = sidebar.classList.contains("is-open");
+    if (isOpen) {
+      closeDocsMobileSidebar();
+    } else {
+      toggleBtn.classList.add("is-open");
+      sidebar.classList.add("is-open");
+      if (backdrop) backdrop.classList.add("is-open");
+      toggleBtn.setAttribute("aria-expanded", "true");
+    }
+  });
+
+  if (backdrop) {
+    backdrop.addEventListener("click", closeDocsMobileSidebar);
+  }
+
+  document.addEventListener("click", (e) => {
+    if (sidebar.classList.contains("is-open") && !sidebar.contains(e.target) && !toggleBtn.contains(e.target)) {
+      closeDocsMobileSidebar();
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 820) closeDocsMobileSidebar();
+  });
+}
+
+function initDocsView() {
+  renderDocsSidebar();
+  initDocsSearch();
+  initDocsSidebarMobile();
+  renderDocsContent(siteState.docId || "overview");
+}
+
+
+(function() {
+  const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+  if (!finePointer.matches) return;
+
+  const CORNER_ANGLES = [0, 90, 180, 270];
+  const QUARTER = Math.PI / 2;
+
+  function spring(state, goal, stiffness, damping, dt) {
+    const steps = 2;
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      state.v += (stiffness * (goal - state.x) - damping * state.v) * h;
+      state.x += state.v * h;
+    }
+  }
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const targetSelector = 'button, a, input, [role="button"], [data-navigate], .platform-card, .feature-card, .spec-card, .quickstart-box, .platform-menu-item, .method-item, .site-brand-wrap, .github-repo-card';
+
+  const root = document.createElement('div');
+  root.className = 'target-cursor';
+  root.setAttribute('aria-hidden', 'true');
+
+  const cornerEls = CORNER_ANGLES.map(function() {
+    const el = document.createElement('span');
+    el.className = 'target-cursor__corner';
+    root.appendChild(el);
+    return el;
+  });
+
+  const dotEl = document.createElement('span');
+  dotEl.className = 'target-cursor__dot';
+  root.appendChild(dotEl);
+
+  const styleEl = document.createElement('style');
+  document.head.appendChild(styleEl);
+  document.body.appendChild(root);
+
+  const pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2, inside: false, seen: false, pressed: false };
+  const centerX = { x: pointer.x, v: 0 };
+  const centerY = { x: pointer.y, v: 0 };
+  const halfW = { x: 18, v: 0 };
+  const halfH = { x: 18, v: 0 };
+  const radius = { x: 0, v: 0 };
+  const turn = { x: 0, v: 0 };
+  const lock = { x: 0, v: 0 };
+  const press = { x: 0, v: 0 };
+  const presence = { x: 0, v: 0 };
+
+  let target = null;
+  let targetRadius = 0;
+  let quarter = 0;
+  let spinSpeed = 0;
+  let raf = 0;
+  let last = 0;
+
+  function updateCursorRule() {
+    const rule = pointer.inside ? 'html, html * { cursor: none !important; }' : '';
+    if (styleEl.textContent !== rule) styleEl.textContent = rule;
+  }
+
+  function findTarget(x, y, element) {
+    const node = element || document.elementFromPoint(x, y);
+    return node ? node.closest(targetSelector) : null;
+  }
+
+  function lockOn(next) {
+    if (next === target) return;
+    target = next;
+    if (target) {
+      quarter = Math.round(turn.x / QUARTER);
+      targetRadius = parseFloat(window.getComputedStyle(target).borderRadius) || 0;
+      spinSpeed = 0;
+    }
+  }
+
+  function frame(now) {
+    raf = 0;
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+    last = now;
+
+    if (target && !target.isConnected) lockOn(null);
+    const rect = target ? target.getBoundingClientRect() : null;
+    const locked = !!rect && pointer.inside;
+    const snapW = 4.6 / 0.2;
+    const snapK = snapW * snapW;
+    const snapC = 2 * 0.62 * snapW;
+
+    spring(presence, pointer.inside ? 1 : 0, 260, 32, dt);
+    spring(lock, locked ? 1 : 0, snapK, 2 * snapW, dt);
+    spring(press, pointer.pressed ? 1 : 0, 900, 40, dt);
+
+    let goalX = pointer.x;
+    let goalY = pointer.y;
+    let goalW = 18;
+    let goalH = 18;
+    let goalR = 0;
+
+    if (locked) {
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      goalX = cx + (pointer.x - cx) * 0.08;
+      goalY = cy + (pointer.y - cy) * 0.08;
+      const odd = Math.abs(quarter) % 2 === 1;
+      const w = rect.width / 2 + 6;
+      const h = rect.height / 2 + 6;
+      goalW = odd ? h : w;
+      goalH = odd ? w : h;
+      goalR = 0;
+    }
+
+    if (!pointer.inside && presence.x < 0.01) pointer.seen = false;
+    if (!pointer.seen) {
+      centerX.x = goalX;
+      centerY.x = goalY;
+      halfW.x = goalW;
+      halfH.x = goalH;
+      pointer.seen = pointer.inside;
+    }
+
+    const follow = locked ? snapK : 2200;
+    const followC = locked ? snapC : 2 * Math.sqrt(2200);
+    spring(centerX, goalX, follow, followC, dt);
+    spring(centerY, goalY, follow, followC, dt);
+    spring(halfW, goalW, snapK, snapC, dt);
+    spring(halfH, goalH, snapK, snapC, dt);
+    spring(radius, goalR, snapK, 2 * snapW, dt);
+
+    if (locked) {
+      spring(turn, quarter * QUARTER, snapK, snapC, dt);
+    } else {
+      const speed = !reduce ? (Math.PI * 2) / 2 : 0;
+      spinSpeed += (speed - spinSpeed) * (1 - Math.exp(-dt * 3));
+      turn.v = spinSpeed;
+      turn.x += spinSpeed * dt;
+    }
+
+    const squeeze = 1 - press.x * 0.14;
+    const cos = Math.cos(turn.x);
+    const sin = Math.sin(turn.x);
+    const w = Math.max(0, halfW.x) * squeeze;
+    const h = Math.max(0, halfH.x) * squeeze;
+    const local = [[-w, -h], [w, -h], [w, h], [-w, h]];
+    const r = Math.max(0, Math.min(radius.x, 12));
+    const degrees = (turn.x * 180) / Math.PI;
+
+    for (let i = 0; i < 4; i++) {
+      const corner = cornerEls[i];
+      const lx = local[i][0];
+      const ly = local[i][1];
+      const x = centerX.x + lx * cos - ly * sin;
+      const y = centerY.x + lx * sin + ly * cos;
+      corner.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0) rotate(' + (CORNER_ANGLES[i] + degrees).toFixed(2) + 'deg)';
+      corner.style.width = '12px';
+      corner.style.height = '12px';
+      corner.style.borderWidth = '2px 0 0 2px';
+      corner.style.borderTopLeftRadius = '0px';
+    }
+
+    const dotScale = 1 - press.x * 0.35;
+    dotEl.style.transform = 'translate3d(' + pointer.x + 'px,' + pointer.y + 'px,0) translate(-50%,-50%) scale(' + dotScale.toFixed(3) + ')';
+    dotEl.style.width = '4px';
+    dotEl.style.height = '4px';
+
+    root.style.opacity = Math.max(0, Math.min(1, presence.x)).toFixed(3);
+
+    const resting = !pointer.inside && presence.x < 0.002 && Math.abs(presence.v) < 0.002;
+    const spinning = pointer.inside && !locked && spinSpeed > 0.0001;
+    const moving = Math.abs(centerX.v) + Math.abs(centerY.v) > 0.01 || Math.abs(goalX - centerX.x) + Math.abs(goalY - centerY.x) > 0.05 || locked;
+
+    if (!resting && (spinning || moving || locked)) {
+      raf = requestAnimationFrame(frame);
+    } else {
+      last = 0;
+    }
+  }
+
+  function wake() {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('pointermove', function(e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    if (!pointer.inside) {
+      pointer.inside = true;
+      updateCursorRule();
+    }
+    lockOn(findTarget(pointer.x, pointer.y, e.target));
+    wake();
+  }, { passive: true });
+
+  window.addEventListener('pointerdown', function(e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    pointer.pressed = true;
+    wake();
+  }, { passive: true });
+
+  window.addEventListener('pointerup', function() {
+    pointer.pressed = false;
+    wake();
+  }, { passive: true });
+
+  document.documentElement.addEventListener('pointerleave', function() {
+    pointer.inside = false;
+    pointer.pressed = false;
+    lockOn(null);
+    updateCursorRule();
+    wake();
+  });
+
+  window.addEventListener('scroll', function() {
+    if (!pointer.inside) return;
+    lockOn(findTarget(pointer.x, pointer.y));
+    wake();
+  }, { passive: true, capture: true });
+})();
+
+
+document.addEventListener("DOMContentLoaded", () => {
+  initThemeSwitcher();
+  initRouter();
+  initDotGrid();
+  initLandingView();
+  initDownloadView();
+  initDeployView();
+  initDocsView();
+});
+
+</script>
+</body>
+</html>
