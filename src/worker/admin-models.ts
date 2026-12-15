@@ -56,7 +56,7 @@ export async function getOrDiscoverWorkerModels(
   let successes = 0;
 
   const fetches: Promise<void>[] = [];
-  const zenCreds = zenKeys.length > 0 ? zenKeys : [ANONYMOUS_CREDENTIAL];
+  const zenCreds = Array.from(new Set([...zenKeys, ANONYMOUS_CREDENTIAL]));
   for (const key of zenCreds) {
     fetches.push(
       fetchTierModels(zenBase, key)
@@ -179,35 +179,37 @@ export async function getOrDiscoverWorkerModels(
     }
   }
 
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!modelMap.has(id)) {
-      const meta = getBuiltinMetadata(id);
-      const proto = id.includes("crouton") ? "responses" : "chat";
-      const isKilo = id.includes("/");
-      modelMap.set(id, {
-        id,
-        model: id,
-        tier: isKilo ? "kilo" : "zen",
-        protocol: proto,
-        native_protocol: proto,
-        nativeProtocol: proto,
-        protocol_source: "upstream",
-        protocolSource: "upstream",
-        availableZen: !isKilo,
-        availableGo: false,
-        anonymous: true,
-        route_error: "",
-        routeError: "",
-        provider: resolveProviderName(id),
-        context_window: meta.contextWindow,
-        context_length: meta.contextWindow,
-        input_modalities: meta.inputModalities,
-        output_modalities: meta.outputModalities,
-        tool_call: meta.toolCall,
-        reasoning: meta.reasoning,
-        structured_output: meta.structuredOutput,
-        metadata: meta,
-      });
+  if (zenDiscovered.models.length === 0 && goDiscovered.models.length === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!modelMap.has(id)) {
+        const meta = getBuiltinMetadata(id);
+        const proto = id.includes("crouton") ? "responses" : "chat";
+        const isKilo = id.includes("/");
+        modelMap.set(id, {
+          id,
+          model: id,
+          tier: isKilo ? "kilo" : "zen",
+          protocol: proto,
+          native_protocol: proto,
+          nativeProtocol: proto,
+          protocol_source: "upstream",
+          protocolSource: "upstream",
+          availableZen: !isKilo,
+          availableGo: false,
+          anonymous: true,
+          route_error: "",
+          routeError: "",
+          provider: resolveProviderName(id),
+          context_window: meta.contextWindow,
+          context_length: meta.contextWindow,
+          input_modalities: meta.inputModalities,
+          output_modalities: meta.outputModalities,
+          tool_call: meta.toolCall,
+          reasoning: meta.reasoning,
+          structured_output: meta.structuredOutput,
+          metadata: meta,
+        });
+      }
     }
   }
 

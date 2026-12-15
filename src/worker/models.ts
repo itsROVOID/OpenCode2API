@@ -140,6 +140,9 @@ export async function handleWorkerModelsResponse(
   >();
 
   const targets: Array<{ baseURL: string; key: string }> = [{ baseURL: zenBase, key: zenKey }];
+  if (zenKey !== ANONYMOUS_CREDENTIAL) {
+    targets.push({ baseURL: zenBase, key: ANONYMOUS_CREDENTIAL });
+  }
   if (goKey !== "") {
     targets.push({ baseURL: goBase, key: goKey });
   }
@@ -173,13 +176,15 @@ export async function handleWorkerModelsResponse(
     }),
   );
 
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!discoveredMap.has(id)) {
-      discoveredMap.set(id, {
-        metadata: getBuiltinMetadata(id),
-        protocol: id.includes("crouton") ? "responses" : "chat",
-        ownedBy: id.includes("/") ? "kilo" : "opencode",
-      });
+  if (discoveredMap.size === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!discoveredMap.has(id)) {
+        discoveredMap.set(id, {
+          metadata: getBuiltinMetadata(id),
+          protocol: id.includes("crouton") ? "responses" : "chat",
+          ownedBy: id.includes("/") ? "kilo" : "opencode",
+        });
+      }
     }
   }
 

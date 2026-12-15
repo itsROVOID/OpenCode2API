@@ -141,7 +141,8 @@ function setupModelsEvents() {
       toast("Syncing models from upstream...");
       try {
         const res = await api("/api/models/sync", { method: "POST" });
-        toast("Models synced successfully");
+        const syncedCount = res && typeof res.count === "number" ? res.count : null;
+        toast(syncedCount !== null ? ("Synced " + syncedCount + " models from OpenCode") : "Models synced successfully");
         if (res && Array.isArray(res.models)) {
           renderModelsPage(res);
         } else {

@@ -5958,7 +5958,8 @@ function setupModelsEvents() {
       toast("Syncing models from upstream...");
       try {
         const res = await api("/api/models/sync", { method: "POST" });
-        toast("Models synced successfully");
+        const syncedCount = res && typeof res.count === "number" ? res.count : null;
+        toast(syncedCount !== null ? ("Synced " + syncedCount + " models from OpenCode") : "Models synced successfully");
         if (res && Array.isArray(res.models)) {
           renderModelsPage(res);
         } else {
@@ -16118,6 +16119,9 @@ async function handleWorkerModelsResponse(env, corsHeaders) {
   const goKey = (env.OPENCODE_GO_KEYS ?? "").split(/[,\n]/)[0]?.trim() || "";
   const discoveredMap = /* @__PURE__ */ new Map();
   const targets = [{ baseURL: zenBase, key: zenKey }];
+  if (zenKey !== ANONYMOUS_CREDENTIAL) {
+    targets.push({ baseURL: zenBase, key: ANONYMOUS_CREDENTIAL });
+  }
   if (goKey !== "") {
     targets.push({ baseURL: goBase, key: goKey });
   }
@@ -16148,13 +16152,15 @@ async function handleWorkerModelsResponse(env, corsHeaders) {
       }
     })
   );
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!discoveredMap.has(id)) {
-      discoveredMap.set(id, {
-        metadata: getBuiltinMetadata(id),
-        protocol: id.includes("crouton") ? "responses" : "chat",
-        ownedBy: id.includes("/") ? "kilo" : "opencode"
-      });
+  if (discoveredMap.size === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!discoveredMap.has(id)) {
+        discoveredMap.set(id, {
+          metadata: getBuiltinMetadata(id),
+          protocol: id.includes("crouton") ? "responses" : "chat",
+          ownedBy: id.includes("/") ? "kilo" : "opencode"
+        });
+      }
     }
   }
   const data = Array.from(discoveredMap.entries()).map(
@@ -16224,7 +16230,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
   const errors = [];
   let successes = 0;
   const fetches = [];
-  const zenCreds = zenKeys.length > 0 ? zenKeys : [ANONYMOUS_CREDENTIAL2];
+  const zenCreds = Array.from(/* @__PURE__ */ new Set([...zenKeys, ANONYMOUS_CREDENTIAL2]));
   for (const key of zenCreds) {
     fetches.push(
       fetchTierModels(zenBase, key).then((res) => {
@@ -16323,35 +16329,37 @@ async function getOrDiscoverWorkerModels(env, force = false) {
       });
     }
   }
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!modelMap.has(id)) {
-      const meta = getBuiltinMetadata(id);
-      const proto = id.includes("crouton") ? "responses" : "chat";
-      const isKilo = id.includes("/");
-      modelMap.set(id, {
-        id,
-        model: id,
-        tier: isKilo ? "kilo" : "zen",
-        protocol: proto,
-        native_protocol: proto,
-        nativeProtocol: proto,
-        protocol_source: "upstream",
-        protocolSource: "upstream",
-        availableZen: !isKilo,
-        availableGo: false,
-        anonymous: true,
-        route_error: "",
-        routeError: "",
-        provider: resolveProviderName(id),
-        context_window: meta.contextWindow,
-        context_length: meta.contextWindow,
-        input_modalities: meta.inputModalities,
-        output_modalities: meta.outputModalities,
-        tool_call: meta.toolCall,
-        reasoning: meta.reasoning,
-        structured_output: meta.structuredOutput,
-        metadata: meta
-      });
+  if (zenDiscovered.models.length === 0 && goDiscovered.models.length === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!modelMap.has(id)) {
+        const meta = getBuiltinMetadata(id);
+        const proto = id.includes("crouton") ? "responses" : "chat";
+        const isKilo = id.includes("/");
+        modelMap.set(id, {
+          id,
+          model: id,
+          tier: isKilo ? "kilo" : "zen",
+          protocol: proto,
+          native_protocol: proto,
+          nativeProtocol: proto,
+          protocol_source: "upstream",
+          protocolSource: "upstream",
+          availableZen: !isKilo,
+          availableGo: false,
+          anonymous: true,
+          route_error: "",
+          routeError: "",
+          provider: resolveProviderName(id),
+          context_window: meta.contextWindow,
+          context_length: meta.contextWindow,
+          input_modalities: meta.inputModalities,
+          output_modalities: meta.outputModalities,
+          tool_call: meta.toolCall,
+          reasoning: meta.reasoning,
+          structured_output: meta.structuredOutput,
+          metadata: meta
+        });
+      }
     }
   }
   const allModels = Array.from(modelMap.values());
