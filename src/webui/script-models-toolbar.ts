@@ -140,9 +140,13 @@ function setupModelsEvents() {
       syncBtn.disabled = true;
       toast("Syncing models from upstream...");
       try {
-        await api("/api/models/sync", { method: "POST" });
+        const res = await api("/api/models/sync", { method: "POST" });
         toast("Models synced successfully");
-        await loadModels();
+        if (res && Array.isArray(res.models)) {
+          renderModelsPage(res);
+        } else {
+          await loadModels();
+        }
       } catch (err) {
         toast(err.message || "Failed to sync models", true);
       } finally {

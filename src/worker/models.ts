@@ -129,38 +129,49 @@ export async function handleWorkerModelsResponse(
   env: WorkerEnvModels,
   corsHeaders: Record<string, string>,
 ): Promise<Response> {
-  const hasGo = (env.OPENCODE_GO_KEYS ?? "").trim() !== "";
-  const baseURL = hasGo ? (env.UPSTREAM_GO ?? DEFAULT_GO) : (env.UPSTREAM_ZEN ?? DEFAULT_ZEN);
-  const rawKey = hasGo ? env.OPENCODE_GO_KEYS : env.OPENCODE_ZEN_KEYS;
-  const key = (rawKey ?? "").split(",")[0]?.trim() || ANONYMOUS_CREDENTIAL;
+  const zenBase = env.UPSTREAM_ZEN ?? DEFAULT_ZEN;
+  const goBase = env.UPSTREAM_GO ?? DEFAULT_GO;
+  const zenKey = (env.OPENCODE_ZEN_KEYS ?? "").split(/[,\n]/)[0]?.trim() || ANONYMOUS_CREDENTIAL;
+  const goKey = (env.OPENCODE_GO_KEYS ?? "").split(/[,\n]/)[0]?.trim() || "";
 
   const discoveredMap = new Map<
     string,
     { metadata: ModelMetadata; protocol: Protocol; ownedBy: string }
   >();
 
-  try {
-    const res = await fetch(`${baseURL.replace(/\/+$/, "")}/v1/models`, {
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "User-Agent": V2_USER_AGENT,
-        "x-opencode-client": "cli",
-      },
-    });
-    if (res.ok) {
-      const text = await res.text();
-      const parsed = parseModelsWithMetadata(text, "opencode");
-      for (const m of parsed.models) {
-        discoveredMap.set(m.id, {
-          metadata: m.metadata,
-          protocol: m.protocol ?? "chat",
-          ownedBy: m.ownedBy ?? (m.id.includes("/") ? "kilo" : "opencode"),
-        });
-      }
-    }
-  } catch {
-    // Upstream unreachable, fall back to built-ins
+  const targets: Array<{ baseURL: string; key: string }> = [{ baseURL: zenBase, key: zenKey }];
+  if (goKey !== "") {
+    targets.push({ baseURL: goBase, key: goKey });
   }
+
+  await Promise.all(
+    targets.map(async ({ baseURL, key }) => {
+      try {
+        const res = await fetch(`${baseURL.replace(/\/+$/, "")}/v1/models`, {
+          headers: {
+            Authorization: `Bearer ${key}`,
+            "User-Agent": V2_USER_AGENT,
+            "x-opencode-client": "cli",
+          },
+        });
+        if (res.ok) {
+          const text = await res.text();
+          const parsed = parseModelsWithMetadata(text, "opencode");
+          for (const m of parsed.models) {
+            if (!discoveredMap.has(m.id)) {
+              discoveredMap.set(m.id, {
+                metadata: m.metadata,
+                protocol: m.protocol ?? "chat",
+                ownedBy: m.ownedBy ?? (m.id.includes("/") ? "kilo" : "opencode"),
+              });
+            }
+          }
+        }
+      } catch {
+        // Upstream unreachable, fall back to other tiers / built-ins
+      }
+    }),
+  );
 
   for (const id of BUILTIN_FREE_MODELS) {
     if (!discoveredMap.has(id)) {

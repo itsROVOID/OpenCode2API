@@ -2,8 +2,10 @@ import type { Protocol } from "../types/config.js";
 import type { RequestIDs } from "../protocol/identity.js";
 import { isV1Upstream } from "../protocol/lanes.js";
 import {
+  BUILTIN_FREE_MODELS,
   KILO_GATEWAY_BASE,
   KILO_ANONYMOUS_TOKEN,
+  isGroupAlias,
   isKiloModelId,
   kiloFallbackChain,
   buildKiloUpstreamRequest,
@@ -59,12 +61,18 @@ export function collectCandidates(
   ];
 
   const isKiloNative = isKiloModelId(requestedModel);
+  const cleanRequested = requestedModel.trim().toLowerCase();
   const ocModel =
     requestedModel !== "" ? resolveOpenCodeFreeModel(requestedModel) : undefined;
+  const isBuiltinFree = (BUILTIN_FREE_MODELS as readonly string[]).includes(cleanRequested);
+  const isFreeAlias =
+    ocModel !== undefined && ocModel.toLowerCase() !== cleanRequested;
   const isFree =
     isKiloNative ||
-    requestedModel.toLowerCase().includes("free") ||
-    ocModel !== undefined;
+    cleanRequested.includes("free") ||
+    isBuiltinFree ||
+    isGroupAlias(cleanRequested) ||
+    isFreeAlias;
 
   const kiloCandidates: UpstreamCandidate[] = kiloFallbackChain(requestedModel).map(
     (modelOverride) => ({
@@ -106,8 +114,19 @@ export function collectCandidates(
 
 export function inferProtocol(model: string): Protocol | undefined {
   const m = model.toLowerCase();
-  if (m.includes("crouton") || m.includes("gpt-") || m.includes("muse")) return "responses";
-  if (m.includes("claude-") || m.includes("qwen3")) return "anthropic";
+  if (m.includes("decision") || m.startsWith("jev-")) return "systemone";
+  if (
+    m.includes("crouton") ||
+    m.includes("gpt-") ||
+    m.includes("muse") ||
+    m.startsWith("grok-") ||
+    m.startsWith("subq-savant")
+  ) {
+    return "responses";
+  }
+  if (m.includes("claude-")) return "anthropic";
+  if (m.startsWith("qwen3.8-max") || m.startsWith("qwen3.8-omni")) return "chat";
+  if (m.includes("qwen3")) return "anthropic";
   return undefined;
 }
 

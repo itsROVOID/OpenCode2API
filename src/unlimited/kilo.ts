@@ -13,9 +13,7 @@ export const KILO_ANONYMOUS_TOKEN = "anonymous";
 export const BUILTIN_FREE_MODELS = [
   "beam-free",
   "deepseek-v4.1-flash-free",
-  "deepseek-v4.1-flash",
   "glm-5.3-flash-free",
-  "glm-5.3",
   "mimo-v2.6-flash-free",
   "mimo-v2-pro-free",
   "nemotron-3.5-super-vl-free",

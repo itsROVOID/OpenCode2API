@@ -9,6 +9,7 @@ export interface DiscoveredModelInfo {
   metadata: ModelMetadata;
   protocol?: Protocol | undefined;
   ownedBy?: string | undefined;
+  isFree?: boolean | undefined;
 }
 
 export interface DiscoveredModelsResult {
@@ -162,6 +163,71 @@ export function detectProtocolFromModel(
   return undefined;
 }
 
+const NON_LLM_MODEL_TYPES = new Set([
+  "embedding",
+  "embeddings",
+  "video",
+  "videos",
+  "image",
+  "images",
+  "speech",
+  "tts",
+  "transcription",
+  "transcriptions",
+  "audio",
+]);
+
+function isUnsupportedNonLlmModel(model: Record<string, unknown>): boolean {
+  const api = model["api"];
+  if (isPlainObject(api)) {
+    if (
+      isPlainObject(api["chat-completions"]) ||
+      isPlainObject(api["chat"]) ||
+      isPlainObject(api["responses"]) ||
+      isPlainObject(api["messages"]) ||
+      isPlainObject(api["systemone"])
+    ) {
+      return false;
+    }
+  }
+  const typeStr = stringAt(model, "type").toLowerCase();
+  if (NON_LLM_MODEL_TYPES.has(typeStr)) {
+    return true;
+  }
+  const recApi = stringAt(model, "recommended_api").toLowerCase();
+  if (NON_LLM_MODEL_TYPES.has(recApi)) {
+    return true;
+  }
+  return false;
+}
+
+function detectIsFreeFromModel(model: Record<string, unknown>): boolean | undefined {
+  const cost = model["cost"];
+  if (isPlainObject(cost)) {
+    const text = cost["text"];
+    if (isPlainObject(text) && isPlainObject(text["input"])) {
+      const price = text["input"]["price"];
+      if (typeof price === "number") {
+        return price === 0;
+      }
+    }
+    const input = cost["input"];
+    if (typeof input === "number") {
+      return input === 0;
+    }
+  }
+  const pricing = model["pricing"];
+  if (isPlainObject(pricing)) {
+    const prompt = pricing["prompt"];
+    if (typeof prompt === "number") return prompt === 0;
+    if (typeof prompt === "string" && prompt.trim() !== "") {
+      const num = Number(prompt);
+      if (!Number.isNaN(num)) return num === 0;
+    }
+  }
+  return undefined;
+}
+
 // parseModelsWithMetadata reads a /v1/models response from OpenCode or Kilo
 // into rich per-model descriptors.
 export function parseModelsWithMetadata(
@@ -185,13 +251,17 @@ export function parseModelsWithMetadata(
     if (id === "") {
       continue;
     }
+    if (isUnsupportedNonLlmModel(raw)) {
+      continue;
+    }
     ids.push(id);
     const metadata = parseMetadata(raw);
     const protocol = detectProtocolFromModel(raw);
     const ownedBy =
       stringAt(raw, "owned_by") ||
       (source === "kilo" || id.includes("/") ? "kilo" : "opencode");
-    models.push({ id, metadata, protocol, ownedBy });
+    const isFree = detectIsFreeFromModel(raw);
+    models.push({ id, metadata, protocol, ownedBy, isFree });
   }
 
   return { models, ids };

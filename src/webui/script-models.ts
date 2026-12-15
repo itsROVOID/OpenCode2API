@@ -21,6 +21,10 @@ const modelsState = {
 
 async function loadModels() {
   const data = await api("/api/debug/models");
+  renderModelsPage(data);
+}
+
+function renderModelsPage(data) {
   modelsState.all = data.models || [];
   const catalog = data.catalog || {};
   el("content").innerHTML = (

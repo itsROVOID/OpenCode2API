@@ -21,6 +21,19 @@ let modelsCache:
     }
   | undefined;
 
+const ANONYMOUS_CREDENTIAL = "public";
+
+function mergeDiscovered(
+  target: Map<string, DiscoveredModelsResult["models"][number]>,
+  incoming: DiscoveredModelsResult,
+): void {
+  for (const m of incoming.models) {
+    if (!target.has(m.id)) {
+      target.set(m.id, m);
+    }
+  }
+}
+
 export async function getOrDiscoverWorkerModels(
   env: Record<string, string | undefined>,
   force = false,
@@ -37,38 +50,53 @@ export async function getOrDiscoverWorkerModels(
   const zenBase = env.UPSTREAM_ZEN ?? "https://opencode.ai/zen";
   const goBase = env.UPSTREAM_GO ?? "https://opencode.ai/zen/go";
 
-  let zenDiscovered: DiscoveredModelsResult = {
-    ids: [],
-    models: [],
-  };
-  let goDiscovered: DiscoveredModelsResult = {
-    ids: [],
-    models: [],
-  };
+  const zenMap = new Map<string, DiscoveredModelsResult["models"][number]>();
+  const goMap = new Map<string, DiscoveredModelsResult["models"][number]>();
+  const errors: string[] = [];
+  let successes = 0;
 
   const fetches: Promise<void>[] = [];
-  if (zenKeys.length > 0) {
+  const zenCreds = zenKeys.length > 0 ? zenKeys : [ANONYMOUS_CREDENTIAL];
+  for (const key of zenCreds) {
     fetches.push(
-      fetchTierModels(zenBase, zenKeys[0]!)
+      fetchTierModels(zenBase, key)
         .then((res) => {
-          zenDiscovered = res;
+          mergeDiscovered(zenMap, res);
+          successes++;
         })
-        .catch(() => {}),
+        .catch((err) => {
+          errors.push(`zen: ${err instanceof Error ? err.message : String(err)}`);
+        }),
     );
   }
-  if (goKeys.length > 0) {
+  for (const key of goKeys) {
     fetches.push(
-      fetchTierModels(goBase, goKeys[0]!)
+      fetchTierModels(goBase, key)
         .then((res) => {
-          goDiscovered = res;
+          mergeDiscovered(goMap, res);
+          successes++;
         })
-        .catch(() => {}),
+        .catch((err) => {
+          errors.push(`go: ${err instanceof Error ? err.message : String(err)}`);
+        }),
     );
   }
 
   if (fetches.length > 0) {
     await Promise.all(fetches);
   }
+  if (force && fetches.length > 0 && successes === 0) {
+    throw new Error(errors[0] || "Failed to sync models from upstream");
+  }
+
+  const zenDiscovered: DiscoveredModelsResult = {
+    ids: Array.from(zenMap.keys()),
+    models: Array.from(zenMap.values()),
+  };
+  const goDiscovered: DiscoveredModelsResult = {
+    ids: Array.from(goMap.keys()),
+    models: Array.from(goMap.values()),
+  };
 
   const zenSet = new Set(zenDiscovered.ids);
   const goSet = new Set(goDiscovered.ids);
@@ -76,8 +104,10 @@ export async function getOrDiscoverWorkerModels(
 
   for (const item of zenDiscovered.models) {
     const isFree =
-      item.id.includes("free") ||
-      (BUILTIN_FREE_MODELS as readonly string[]).includes(item.id);
+      item.isFree === true ||
+      (item.isFree !== false &&
+        (item.id.includes("free") ||
+          (BUILTIN_FREE_MODELS as readonly string[]).includes(item.id)));
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     modelMap.set(item.id, {
       id: item.id,
@@ -107,8 +137,10 @@ export async function getOrDiscoverWorkerModels(
 
   for (const item of goDiscovered.models) {
     const isFree =
-      item.id.includes("free") ||
-      (BUILTIN_FREE_MODELS as readonly string[]).includes(item.id);
+      item.isFree === true ||
+      (item.isFree !== false &&
+        (item.id.includes("free") ||
+          (BUILTIN_FREE_MODELS as readonly string[]).includes(item.id)));
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     const existing = modelMap.get(item.id);
     if (existing) {
@@ -238,7 +270,11 @@ export async function handleAdminModels(
     }) + "\n",
     {
       status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders },
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders,
+      },
     },
   );
 }
@@ -247,12 +283,39 @@ export async function handleAdminSyncModels(
   env: Record<string, string | undefined>,
   corsHeaders: Record<string, string>,
 ): Promise<Response> {
-  const result = await getOrDiscoverWorkerModels(env, true);
-  return new Response(
-    JSON.stringify({ synced: true, count: result.catalog.total }) + "\n",
-    {
-      status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders },
-    },
-  );
+  try {
+    const result = await getOrDiscoverWorkerModels(env, true);
+    return new Response(
+      JSON.stringify({
+        synced: true,
+        count: result.catalog.total,
+        models: result.models,
+        keys: result.keys,
+        metadata: { ready: true, models: result.models.length, stale: false },
+        catalog: result.catalog,
+        last_inference: null,
+      }) + "\n",
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          ...corsHeaders,
+        },
+      },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return new Response(
+      JSON.stringify({ synced: false, error: { message } }) + "\n",
+      {
+        status: 502,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          ...corsHeaders,
+        },
+      },
+    );
+  }
 }
