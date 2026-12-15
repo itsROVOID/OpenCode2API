@@ -14,6 +14,7 @@ function renderModelsCards(paged) {
   return '<div class="models-cards-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "—";
       const tier = entry.tier || "—";
@@ -24,10 +25,11 @@ function renderModelsCards(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div><span class="cell-primary" style="font-size:15px">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div><div><span class="cell-primary" style="font-size:15px">' + escapeHtml(displayName) + '</span></div>' +
+        (displayName !== modelName ? '<div style="display:flex;align-items:center;gap:4px;margin-top:2px"><span class="cell-muted" style="font-family:var(--mono);font-size:12px">' + escapeHtml(modelName) + '</span>' : '') +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
-        '</button></div>' +
+        '</button>' + (displayName !== modelName ? '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "—" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +
@@ -50,6 +52,7 @@ function renderModelsGrid(paged) {
   return '<div class="models-grid-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "—";
       const tier = entry.tier || "—";
@@ -60,10 +63,11 @@ function renderModelsGrid(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div style="overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center"><span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div style="overflow:hidden;text-overflow:ellipsis"><div style="display:inline-flex;align-items:center;max-width:100%"><span class="cell-primary" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(displayName) + '</span>' +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
         '</button></div>' +
+        (displayName !== modelName ? '<div class="cell-muted" style="font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(modelName) + '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "—" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +

@@ -8,6 +8,7 @@ import { V2_USER_AGENT } from "../protocol/lanes.js";
 
 export interface DiscoveredModelEntry {
   id: string;
+  name?: string | undefined;
   model: string;
   tier: "zen" | "go" | "kilo" | "";
   protocol: Protocol;

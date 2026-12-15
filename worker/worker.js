@@ -5750,6 +5750,7 @@ function renderModelsCards(paged) {
   return '<div class="models-cards-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
       const tier = entry.tier || "\u2014";
@@ -5760,10 +5761,11 @@ function renderModelsCards(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div><span class="cell-primary" style="font-size:15px">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div><div><span class="cell-primary" style="font-size:15px">' + escapeHtml(displayName) + '</span></div>' +
+        (displayName !== modelName ? '<div style="display:flex;align-items:center;gap:4px;margin-top:2px"><span class="cell-muted" style="font-family:var(--mono);font-size:12px">' + escapeHtml(modelName) + '</span>' : '') +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
-        '</button></div>' +
+        '</button>' + (displayName !== modelName ? '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "\u2014" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +
@@ -5786,6 +5788,7 @@ function renderModelsGrid(paged) {
   return '<div class="models-grid-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
       const tier = entry.tier || "\u2014";
@@ -5796,10 +5799,11 @@ function renderModelsGrid(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div style="overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center"><span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div style="overflow:hidden;text-overflow:ellipsis"><div style="display:inline-flex;align-items:center;max-width:100%"><span class="cell-primary" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(displayName) + '</span>' +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
         '</button></div>' +
+        (displayName !== modelName ? '<div class="cell-muted" style="font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(modelName) + '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "\u2014" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +
@@ -6148,7 +6152,9 @@ function getFilteredModels() {
     if (modelsState.search) {
       const q = modelsState.search.toLowerCase();
       const modelName = m.model || m.id || "";
+      const displayName = m.name || "";
       const match = modelName.toLowerCase().includes(q) ||
+        displayName.toLowerCase().includes(q) ||
         proto.toLowerCase().includes(q) ||
         (m.tier || "").toLowerCase().includes(q) ||
         modelProvider(m).toLowerCase().includes(q);
@@ -6204,16 +6210,24 @@ function renderModelsTable(paged) {
       ? '<tr><td colspan="7">' + renderEmptyState("No models match current filters", '<svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>') + '</td></tr>'
       : paged.map((entry) => {
         const modelName = entry.model || entry.id || "";
+        const displayName = entry.name && entry.name !== modelName ? entry.name : "";
         const testRes = modelsState.testResults[modelName];
         const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
         const tier = entry.tier || "\u2014";
         const src = entry.protocol_source || entry.protocolSource || "\u2014";
         const err = entry.route_error || entry.routeError || "";
         const prov = modelProvider(entry);
-        let cells = '<td style="width:30%"><span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
-          '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
-          '</button></td>' +
+        const nameCell = displayName
+          ? '<div class="cell-primary">' + escapeHtml(displayName) + '</div>' +
+            '<div style="display:flex;align-items:center;gap:4px;margin-top:2px"><span class="cell-muted" style="font-family:var(--mono);font-size:12px">' + escapeHtml(modelName) + '</span>' +
+            '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button></div>'
+          : '<span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
+            '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button>';
+        let cells = '<td style="width:30%">' + nameCell + '</td>' +
           '<td' + (proto === "\u2014" ? ' class="cell-muted"' : '') + '>' + escapeHtml(proto) + '</td>' +
           '<td' + (tier === "\u2014" ? ' class="cell-muted"' : '') + '>' + escapeHtml(tier) + '</td>' +
           '<td>' + (entry.anonymous ? '<span class="cell-muted">Anonymous</span>' : '<span>' + escapeHtml(prov) + '</span>') + '</td>' +
@@ -15918,9 +15932,10 @@ function parseModelsWithMetadata(body, source = "auto") {
     ids.push(id);
     const metadata = parseMetadata(raw);
     const protocol = detectProtocolFromModel(raw);
+    const name = stringAt(raw, "name") || void 0;
     const ownedBy = stringAt(raw, "owned_by") || (source === "kilo" || id.includes("/") ? "kilo" : "opencode");
     const isFree = detectIsFreeFromModel(raw);
-    models.push({ id, metadata, protocol, ownedBy, isFree });
+    models.push({ id, name, metadata, protocol, ownedBy, isFree });
   }
   return { models, ids };
 }
@@ -16273,6 +16288,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     modelMap.set(item.id, {
       id: item.id,
+      name: item.name ?? item.id,
       model: item.id,
       tier: "zen",
       protocol: proto,
@@ -16305,6 +16321,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
     } else {
       modelMap.set(item.id, {
         id: item.id,
+        name: item.name ?? item.id,
         model: item.id,
         tier: goKeys.length > 0 ? "go" : isFree ? "zen" : "",
         protocol: proto,
@@ -16337,6 +16354,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
         const isKilo = id.includes("/");
         modelMap.set(id, {
           id,
+          name: id,
           model: id,
           tier: isKilo ? "kilo" : "zen",
           protocol: proto,

@@ -6,6 +6,7 @@ export type { ModelMetadata };
 
 export interface DiscoveredModelInfo {
   id: string;
+  name?: string | undefined;
   metadata: ModelMetadata;
   protocol?: Protocol | undefined;
   ownedBy?: string | undefined;
@@ -257,11 +258,12 @@ export function parseModelsWithMetadata(
     ids.push(id);
     const metadata = parseMetadata(raw);
     const protocol = detectProtocolFromModel(raw);
+    const name = stringAt(raw, "name") || undefined;
     const ownedBy =
       stringAt(raw, "owned_by") ||
       (source === "kilo" || id.includes("/") ? "kilo" : "opencode");
     const isFree = detectIsFreeFromModel(raw);
-    models.push({ id, metadata, protocol, ownedBy, isFree });
+    models.push({ id, name, metadata, protocol, ownedBy, isFree });
   }
 
   return { models, ids };

@@ -111,6 +111,7 @@ export async function getOrDiscoverWorkerModels(
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     modelMap.set(item.id, {
       id: item.id,
+      name: item.name ?? item.id,
       model: item.id,
       tier: "zen",
       protocol: proto,
@@ -148,6 +149,7 @@ export async function getOrDiscoverWorkerModels(
     } else {
       modelMap.set(item.id, {
         id: item.id,
+        name: item.name ?? item.id,
         model: item.id,
         tier: goKeys.length > 0 ? "go" : isFree ? "zen" : "",
         protocol: proto,
@@ -187,6 +189,7 @@ export async function getOrDiscoverWorkerModels(
         const isKilo = id.includes("/");
         modelMap.set(id, {
           id,
+          name: id,
           model: id,
           tier: isKilo ? "kilo" : "zen",
           protocol: proto,
