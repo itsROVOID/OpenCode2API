@@ -4567,6 +4567,29 @@ const PAGE_ICONS = {
   docs: '<svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>',
 };
 
+// Documentation link: prefer the custom domain, fall back to the GitHub Pages
+// mirror when the custom domain is unreachable. Resolved once at boot.
+const DOCS_PRIMARY = "https://opencode2api.rovoid.tech/docs";
+const DOCS_FALLBACK = "https://itsrovoid.github.io/OpenCode2API/docs";
+
+let docsHref = DOCS_PRIMARY;
+
+async function resolveDocsHref() {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const response = await fetch(DOCS_PRIMARY, {
+      method: "HEAD",
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    clearTimeout(timeout);
+    docsHref = response.ok ? DOCS_PRIMARY : DOCS_FALLBACK;
+  } catch {
+    docsHref = DOCS_FALLBACK;
+  }
+}
+
 const PAGES = [
   { group: "Monitor", id: "dashboard", label: "Dashboard" },
   { group: "Monitor", id: "models", label: "Models" },
@@ -4575,7 +4598,7 @@ const PAGES = [
   { group: "Tools", id: "playground", label: "Playground" },
   { group: "Settings", id: "config", label: "Configuration" },
   { group: "Settings", id: "logs", label: "Logs" },
-  { group: "Help", id: "docs", label: "Documentation", external: true, href: "https://opencode2api.rovoid.tech/docs" },
+  { group: "Help", id: "docs", label: "Documentation", external: true },
 ];
 
 function getRouterContext() {
@@ -4634,6 +4657,13 @@ function pageHref(pageId) {
   return pagePath(pageId);
 }
 
+function pageUrl(page) {
+  if (page.external) {
+    return page.id === "docs" ? docsHref : (page.href || "");
+  }
+  return pageHref(page.id);
+}
+
 function navigateTo(pageId, replace, subId) {
   const target = (!pageId || pageId === "overview") ? "dashboard" : pageId;
   const targetPath = pagePath(target, subId);
@@ -4671,7 +4701,7 @@ function renderNav() {
     '<div class="nav-group"><h3>' + group.name + '</h3>' +
     group.items.map((page) => (
       page.external
-        ? '<a class="nav-item external-nav-item" href="' + page.href + '" target="_blank" rel="noopener noreferrer">' +
+        ? '<a class="nav-item external-nav-item" href="' + pageUrl(page) + '" target="_blank" rel="noopener noreferrer">' +
           (PAGE_ICONS[page.id] || "") +
           '<span>' + page.label + '</span>' +
           '<svg class="nav-external-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></a>'
@@ -4730,6 +4760,12 @@ function setupRouting() {
     });
   }
 }
+
+// Resolve the documentation URL once (custom domain with GitHub Pages fallback)
+// and re-render the sidebar so the link reflects the reachable target.
+resolveDocsHref().then(() => {
+  if (typeof renderNav === "function") renderNav();
+});
 `;
 
 // src/webui/script-combobox.ts
