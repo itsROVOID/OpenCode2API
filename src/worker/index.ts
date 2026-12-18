@@ -34,11 +34,18 @@ import {
 import { addWorkerLog } from "./admin-logs.js";
 import {
   ensureWorkerStateLoaded,
+  loadWorkerAuth,
   scheduleWorkerStateSave,
   type WorkerExecutionContext,
   type WorkerKVNamespace,
   type WorkerStateEnv,
 } from "./state-store.js";
+import {
+  getDynamicPasswordHash,
+  setDynamicCredentials,
+  setDynamicPassSalt,
+  setDynamicSessionSecret,
+} from "./session.js";
 import { handleWorkerModelsResponse } from "./models.js";
 import {
   forwardWithUnlimitedGuard,
@@ -120,6 +127,16 @@ async function handle(
     adminApi === "/api/monitor" ||
     adminApi === "/api/logs" ||
     adminApi === "/api/logs/stream";
+
+  // Hydrate KV-persisted auth credentials on cold isolates when env passwords are unset.
+  if (adminApi && !env.ADMIN_PASSWORD && !env.WEBUI_PASSWORD && !getDynamicPasswordHash()) {
+    const kvAuth = await loadWorkerAuth(env as WorkerStateEnv);
+    if (kvAuth) {
+      setDynamicCredentials(kvAuth.username, undefined, kvAuth.passHash, kvAuth.credVersion);
+      setDynamicPassSalt(kvAuth.sessionSecret);
+      setDynamicSessionSecret(kvAuth.sessionSecret);
+    }
+  }
 
   // WebUI Admin Authentication & Monitoring endpoints
   if ((adminApi === "/api/auth/setup" || adminApi === "/api/auth/signup") && request.method === "POST") {

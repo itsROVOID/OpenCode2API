@@ -15774,6 +15774,12 @@ function getDynamicPassSalt() {
 function setDynamicPassSalt(salt) {
   dynamicPassSalt = salt && salt !== "" ? salt : void 0;
 }
+function getDynamicSessionSecret() {
+  return dynamicSecret;
+}
+function setDynamicSessionSecret(secret) {
+  dynamicSecret = secret && secret !== "" ? secret : void 0;
+}
 function setDynamicCredentials(username, password, passHash, credVersion) {
   if (username !== void 0) {
     dynamicUsername = username.trim() !== "" ? username.trim() : void 0;
@@ -15886,6 +15892,235 @@ function getValidSession(request, env) {
   return void 0;
 }
 
+// src/worker/admin-logs.ts
+var nextLogSeq = 1;
+var workerLogs = [
+  {
+    sequence: 1,
+    time: (/* @__PURE__ */ new Date()).toISOString(),
+    level: "info",
+    component: "worker",
+    message: "Cloudflare Worker runtime initialized and ready"
+  }
+];
+function addWorkerLog(level, message, component = "worker") {
+  nextLogSeq += 1;
+  workerLogs.unshift({
+    sequence: nextLogSeq,
+    time: (/* @__PURE__ */ new Date()).toISOString(),
+    level,
+    component,
+    message
+  });
+  if (workerLogs.length > 500) {
+    workerLogs.pop();
+  }
+}
+function exportWorkerLogsState() {
+  return {
+    next: nextLogSeq,
+    buffer: [...workerLogs]
+  };
+}
+function restoreWorkerLogsState(state) {
+  if (!state || typeof state !== "object") {
+    return;
+  }
+  if (typeof state.next === "number" && Number.isFinite(state.next) && state.next >= 0) {
+    nextLogSeq = Math.trunc(state.next);
+  }
+  if (Array.isArray(state.buffer)) {
+    workerLogs.length = 0;
+    workerLogs.push(...state.buffer.slice(0, 500));
+  }
+}
+function handleAdminLogs(corsHeaders, after = 0) {
+  const events = after > 0 ? workerLogs.filter((e) => e.sequence > after) : workerLogs;
+  return new Response(
+    JSON.stringify({ events, gap: false }) + "\n",
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders
+      }
+    }
+  );
+}
+function handleAdminLogStream(corsHeaders, after = 0) {
+  const events = after > 0 ? workerLogs.filter((e) => e.sequence > after) : workerLogs;
+  const body = events.slice().reverse().map((e) => `id: ${e.sequence}
+event: log
+data: ${JSON.stringify(e)}
+
+`).join("");
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "Connection": "keep-alive",
+      ...corsHeaders
+    }
+  });
+}
+
+// src/worker/state-store.ts
+var KV_STATE_KEY = "opencode2api:state:v1";
+var KV_AUTH_KEY = "opencode2api:auth:v1";
+var CACHE_STATE_URL = "https://opencode2api.internal/__state/v1.json";
+var isolateLoaded = false;
+var lastSyncAt = 0;
+var loadingPromise;
+var savingPromise;
+var pendingSave = false;
+function getKV(env) {
+  return env?.STATE_KV ?? env?.OPENCODE_STATE;
+}
+async function loadWorkerAuth(env) {
+  const kv = getKV(env);
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(KV_AUTH_KEY, "json");
+    if (raw && typeof raw.username === "string" && typeof raw.passHash === "string" && typeof raw.sessionSecret === "string") {
+      return {
+        username: raw.username,
+        passHash: raw.passHash,
+        credVersion: typeof raw.credVersion === "string" ? raw.credVersion : "v1",
+        sessionSecret: raw.sessionSecret
+      };
+    }
+  } catch {
+  }
+  return null;
+}
+async function saveWorkerAuth(env, auth) {
+  const kv = getKV(env);
+  if (!kv) return;
+  try {
+    await kv.put(KV_AUTH_KEY, JSON.stringify(auth));
+  } catch {
+  }
+}
+function getDefaultCache() {
+  const cachesObj = globalThis.caches;
+  return cachesObj?.default;
+}
+function applyPersistedState(parsed) {
+  if (!parsed || typeof parsed !== "object") {
+    return;
+  }
+  if (parsed.metrics && typeof parsed.metrics === "object") {
+    getWorkerMetrics().restoreState(parsed.metrics);
+  }
+  if (parsed.logs && typeof parsed.logs === "object") {
+    restoreWorkerLogsState(parsed.logs);
+  }
+}
+async function ensureWorkerStateLoaded(env, forceRefresh = false) {
+  const kv = getKV(env);
+  const now = Date.now();
+  if (isolateLoaded && (!forceRefresh || !kv || now - lastSyncAt < 2e3)) {
+    return;
+  }
+  if (loadingPromise) {
+    await loadingPromise;
+    return;
+  }
+  loadingPromise = (async () => {
+    try {
+      let loaded = null;
+      if (kv) {
+        try {
+          loaded = await kv.get(KV_STATE_KEY, "json");
+        } catch {
+          loaded = null;
+        }
+      } else {
+        const cache = getDefaultCache();
+        if (cache) {
+          try {
+            const match = await cache.match(CACHE_STATE_URL);
+            if (match) {
+              loaded = await match.json();
+            }
+          } catch {
+            loaded = null;
+          }
+        }
+      }
+      if (loaded) {
+        const currentTotal = getWorkerMetrics().snapshot().lifetime.total;
+        const loadedTotal = typeof loaded.metrics?.total === "number" ? loaded.metrics.total : 0;
+        if (!isolateLoaded || loadedTotal >= currentTotal) {
+          applyPersistedState(loaded);
+        }
+      }
+      isolateLoaded = true;
+      lastSyncAt = Date.now();
+    } finally {
+      loadingPromise = void 0;
+    }
+  })();
+  await loadingPromise;
+}
+async function saveWorkerState(env) {
+  if (savingPromise) {
+    pendingSave = true;
+    await savingPromise;
+    if (!pendingSave) {
+      return;
+    }
+  }
+  savingPromise = (async () => {
+    do {
+      pendingSave = false;
+      const state = {
+        version: 1,
+        saved_at: (/* @__PURE__ */ new Date()).toISOString(),
+        metrics: getWorkerMetrics().exportState(),
+        logs: exportWorkerLogsState()
+      };
+      const serialized = JSON.stringify(state);
+      const kv = getKV(env);
+      if (kv) {
+        try {
+          await kv.put(KV_STATE_KEY, serialized);
+        } catch {
+        }
+      }
+      const cache = getDefaultCache();
+      if (cache) {
+        try {
+          await cache.put(
+            CACHE_STATE_URL,
+            new Response(serialized, {
+              headers: {
+                "Content-Type": "application/json",
+                "Cache-Control": "max-age=2592000"
+              }
+            })
+          );
+        } catch {
+        }
+      }
+      lastSyncAt = Date.now();
+    } while (pendingSave);
+  })();
+  try {
+    await savingPromise;
+  } finally {
+    savingPromise = void 0;
+  }
+}
+function scheduleWorkerStateSave(env, ctx) {
+  const task = saveWorkerState(env).catch(() => void 0);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  }
+}
+
 // src/worker/admin-account.ts
 async function handleAdminAccount(request, env, corsHeaders) {
   const session = getValidSession(request, env);
@@ -15915,7 +16150,7 @@ async function handleAdminAccount(request, env, corsHeaders) {
   const currentPass = typeof body.current_password === "string" ? body.current_password : "";
   const expectedPass = getExpectedPass(env);
   const dynHash = getDynamicPasswordHash();
-  const baseSecret = env?.SESSION_SECRET ?? "";
+  const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || getDynamicSessionSecret() || "";
   let passOk = false;
   if (dynHash) {
     passOk = constantTimeStringEquals(hmacSha256(baseSecret, currentPass), dynHash);
@@ -15936,7 +16171,9 @@ async function handleAdminAccount(request, env, corsHeaders) {
   const usernameInput = typeof body.username === "string" ? body.username.trim() : "";
   const newPassword = typeof body.new_password === "string" ? body.new_password : "";
   const effectiveUsername = usernameInput !== "" ? usernameInput : getExpectedUser(env);
-  const nextHash = newPassword !== "" ? hmacSha256(baseSecret, newPassword) : dynHash;
+  const nextSecret = baseSecret || randomToken(16);
+  if (!getDynamicSessionSecret()) setDynamicSessionSecret(nextSecret);
+  const nextHash = newPassword !== "" ? hmacSha256(nextSecret, newPassword) : dynHash;
   const nextVer = randomToken(8);
   setDynamicCredentials(
     usernameInput !== "" ? usernameInput : void 0,
@@ -15944,6 +16181,14 @@ async function handleAdminAccount(request, env, corsHeaders) {
     nextHash,
     nextVer
   );
+  if (nextHash) {
+    await saveWorkerAuth(env, {
+      username: effectiveUsername,
+      passHash: nextHash,
+      credVersion: nextVer,
+      sessionSecret: nextSecret
+    });
+  }
   sessions.clear();
   const expires = Date.now() + SESSION_TTL_MS;
   const csrf = randomToken(16);
@@ -16050,76 +16295,6 @@ function handleAdminApiKeys(env, corsHeaders) {
       headers: { "Content-Type": "application/json", ...corsHeaders }
     }
   );
-}
-
-// src/worker/admin-logs.ts
-var nextLogSeq = 1;
-var workerLogs = [
-  {
-    sequence: 1,
-    time: (/* @__PURE__ */ new Date()).toISOString(),
-    level: "info",
-    component: "worker",
-    message: "Cloudflare Worker runtime initialized and ready"
-  }
-];
-function addWorkerLog(level, message, component = "worker") {
-  nextLogSeq += 1;
-  workerLogs.unshift({
-    sequence: nextLogSeq,
-    time: (/* @__PURE__ */ new Date()).toISOString(),
-    level,
-    component,
-    message
-  });
-  if (workerLogs.length > 500) {
-    workerLogs.pop();
-  }
-}
-function exportWorkerLogsState() {
-  return {
-    next: nextLogSeq,
-    buffer: [...workerLogs]
-  };
-}
-function restoreWorkerLogsState(state) {
-  if (!state || typeof state !== "object") {
-    return;
-  }
-  if (typeof state.next === "number" && Number.isFinite(state.next) && state.next >= 0) {
-    nextLogSeq = Math.trunc(state.next);
-  }
-  if (Array.isArray(state.buffer)) {
-    workerLogs.length = 0;
-    workerLogs.push(...state.buffer.slice(0, 500));
-  }
-}
-function handleAdminLogs(corsHeaders, after = 0) {
-  const events = after > 0 ? workerLogs.filter((e) => e.sequence > after) : workerLogs;
-  return new Response(
-    JSON.stringify({ events, gap: false }) + "\n",
-    {
-      status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders }
-    }
-  );
-}
-function handleAdminLogStream(corsHeaders, after = 0) {
-  const events = after > 0 ? workerLogs.filter((e) => e.sequence > after) : workerLogs;
-  const body = events.slice().reverse().map((e) => `id: ${e.sequence}
-event: log
-data: ${JSON.stringify(e)}
-
-`).join("");
-  return new Response(body, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
-      ...corsHeaders
-    }
-  });
 }
 
 // src/proxy/model-metadata.ts
@@ -16839,135 +17014,6 @@ async function handleAdminSyncModels(env, corsHeaders) {
         }
       }
     );
-  }
-}
-
-// src/worker/state-store.ts
-var KV_STATE_KEY = "opencode2api:state:v1";
-var CACHE_STATE_URL = "https://opencode2api.internal/__state/v1.json";
-var isolateLoaded = false;
-var lastSyncAt = 0;
-var loadingPromise;
-var savingPromise;
-var pendingSave = false;
-function getKV(env) {
-  return env?.STATE_KV ?? env?.OPENCODE_STATE;
-}
-function getDefaultCache() {
-  const cachesObj = globalThis.caches;
-  return cachesObj?.default;
-}
-function applyPersistedState(parsed) {
-  if (!parsed || typeof parsed !== "object") {
-    return;
-  }
-  if (parsed.metrics && typeof parsed.metrics === "object") {
-    getWorkerMetrics().restoreState(parsed.metrics);
-  }
-  if (parsed.logs && typeof parsed.logs === "object") {
-    restoreWorkerLogsState(parsed.logs);
-  }
-}
-async function ensureWorkerStateLoaded(env, forceRefresh = false) {
-  const kv = getKV(env);
-  const now = Date.now();
-  if (isolateLoaded && (!forceRefresh || !kv || now - lastSyncAt < 2e3)) {
-    return;
-  }
-  if (loadingPromise) {
-    await loadingPromise;
-    return;
-  }
-  loadingPromise = (async () => {
-    try {
-      let loaded = null;
-      if (kv) {
-        try {
-          loaded = await kv.get(KV_STATE_KEY, "json");
-        } catch {
-          loaded = null;
-        }
-      } else {
-        const cache = getDefaultCache();
-        if (cache) {
-          try {
-            const match = await cache.match(CACHE_STATE_URL);
-            if (match) {
-              loaded = await match.json();
-            }
-          } catch {
-            loaded = null;
-          }
-        }
-      }
-      if (loaded) {
-        const currentTotal = getWorkerMetrics().snapshot().lifetime.total;
-        const loadedTotal = typeof loaded.metrics?.total === "number" ? loaded.metrics.total : 0;
-        if (!isolateLoaded || loadedTotal >= currentTotal) {
-          applyPersistedState(loaded);
-        }
-      }
-      isolateLoaded = true;
-      lastSyncAt = Date.now();
-    } finally {
-      loadingPromise = void 0;
-    }
-  })();
-  await loadingPromise;
-}
-async function saveWorkerState(env) {
-  if (savingPromise) {
-    pendingSave = true;
-    await savingPromise;
-    if (!pendingSave) {
-      return;
-    }
-  }
-  savingPromise = (async () => {
-    do {
-      pendingSave = false;
-      const state = {
-        version: 1,
-        saved_at: (/* @__PURE__ */ new Date()).toISOString(),
-        metrics: getWorkerMetrics().exportState(),
-        logs: exportWorkerLogsState()
-      };
-      const serialized = JSON.stringify(state);
-      const kv = getKV(env);
-      if (kv) {
-        try {
-          await kv.put(KV_STATE_KEY, serialized);
-        } catch {
-        }
-      }
-      const cache = getDefaultCache();
-      if (cache) {
-        try {
-          await cache.put(
-            CACHE_STATE_URL,
-            new Response(serialized, {
-              headers: {
-                "Content-Type": "application/json",
-                "Cache-Control": "private, max-age=2592000"
-              }
-            })
-          );
-        } catch {
-        }
-      }
-      lastSyncAt = Date.now();
-    } while (pendingSave);
-  })();
-  try {
-    await savingPromise;
-  } finally {
-    savingPromise = void 0;
-  }
-}
-function scheduleWorkerStateSave(env, ctx) {
-  const task = saveWorkerState(env).catch(() => void 0);
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(task);
   }
 }
 
@@ -17794,12 +17840,18 @@ async function handleAdminSetup(request, env, corsHeaders) {
   if (!password) {
     return jsonResp3({ error: { message: "Password is required" } }, 400, corsHeaders);
   }
-  const baseSecret = env?.SESSION_SECRET ?? "";
-  const passSalt = baseSecret || randomToken(16);
-  setDynamicPassSalt(baseSecret ? void 0 : passSalt);
-  const passHash = hmacSha256(passSalt, password);
+  const baseSecret = env?.SESSION_SECRET || getDynamicSessionSecret() || randomToken(16);
+  setDynamicSessionSecret(baseSecret);
+  setDynamicPassSalt(baseSecret);
+  const passHash = hmacSha256(baseSecret, password);
   const credVer = randomToken(8);
   setDynamicCredentials(username, password, passHash, credVer);
+  await saveWorkerAuth(env, {
+    username,
+    passHash,
+    credVersion: credVer,
+    sessionSecret: baseSecret
+  });
   sessions.clear();
   const expires = Date.now() + SESSION_TTL_MS;
   const csrf = randomToken(16);
@@ -17842,7 +17894,7 @@ async function handleAdminLogin(request, env, corsHeaders) {
   const password = typeof body.password === "string" ? body.password : "";
   let authOk = false;
   if (dynHash) {
-    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || "";
+    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || getDynamicSessionSecret() || "";
     const hash = hmacSha256(baseSecret, password);
     authOk = constantTimeStringEquals(username, expectedUser) && constantTimeStringEquals(hash, dynHash);
   } else if (expectedPass) {
@@ -17898,7 +17950,11 @@ function handleAdminSession(request, env, corsHeaders) {
     );
   }
   const remainingMs = session.expires - Date.now();
-  const headers = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    ...corsHeaders
+  });
   let effectiveExpires = session.expires;
   let effectiveCsrf = session.csrf;
   const hasCookieAuth = Boolean(parseCookies(request.headers.get("cookie"))[SESSION_COOKIE]);
@@ -18019,7 +18075,11 @@ function handleAdminSaveConfig(corsHeaders) {
 function jsonResp3(data, status, cors) {
   return new Response(JSON.stringify(data) + "\n", {
     status,
-    headers: { "Content-Type": "application/json", ...cors }
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...cors
+    }
   });
 }
 
@@ -18051,6 +18111,14 @@ async function handle(request, env, ctx) {
   const base = getWebUIBasePath(env);
   const adminApi = base && url.pathname.startsWith(base + "/api/") ? url.pathname.slice(base.length) : url.pathname.startsWith("/api/") ? url.pathname : null;
   const isTelemetryRead = adminApi === "/api/monitor" || adminApi === "/api/logs" || adminApi === "/api/logs/stream";
+  if (adminApi && !env.ADMIN_PASSWORD && !env.WEBUI_PASSWORD && !getDynamicPasswordHash()) {
+    const kvAuth = await loadWorkerAuth(env);
+    if (kvAuth) {
+      setDynamicCredentials(kvAuth.username, void 0, kvAuth.passHash, kvAuth.credVersion);
+      setDynamicPassSalt(kvAuth.sessionSecret);
+      setDynamicSessionSecret(kvAuth.sessionSecret);
+    }
+  }
   if ((adminApi === "/api/auth/setup" || adminApi === "/api/auth/signup") && request.method === "POST") {
     return handleAdminSetup(request, env, CORS_HEADERS);
   }

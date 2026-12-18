@@ -10,7 +10,10 @@ import {
   getExpectedPass,
   getExpectedUser,
   getDynamicPasswordHash,
+  getDynamicPassSalt,
+  getDynamicSessionSecret,
   setDynamicCredentials,
+  setDynamicSessionSecret,
   createSignedSessionToken,
   createSignedCredentialToken,
   hmacSha256,
@@ -18,6 +21,8 @@ import {
   isSecureRequest,
   buildCookie,
 } from "./session.js";
+
+import { saveWorkerAuth, type WorkerStateEnv } from "./state-store.js";
 
 // handleAdminAccount updates worker admin credentials and issues a fresh session.
 export async function handleAdminAccount(
@@ -54,7 +59,7 @@ export async function handleAdminAccount(
   const currentPass = typeof body.current_password === "string" ? body.current_password : "";
   const expectedPass = getExpectedPass(env);
   const dynHash = getDynamicPasswordHash();
-  const baseSecret = env?.SESSION_SECRET ?? "";
+  const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || getDynamicSessionSecret() || "";
   let passOk = false;
   if (dynHash) {
     passOk = constantTimeStringEquals(hmacSha256(baseSecret, currentPass), dynHash);
@@ -76,7 +81,9 @@ export async function handleAdminAccount(
   const usernameInput = typeof body.username === "string" ? body.username.trim() : "";
   const newPassword = typeof body.new_password === "string" ? body.new_password : "";
   const effectiveUsername = usernameInput !== "" ? usernameInput : getExpectedUser(env);
-  const nextHash = newPassword !== "" ? hmacSha256(baseSecret, newPassword) : dynHash;
+  const nextSecret = baseSecret || randomToken(16);
+  if (!getDynamicSessionSecret()) setDynamicSessionSecret(nextSecret);
+  const nextHash = newPassword !== "" ? hmacSha256(nextSecret, newPassword) : dynHash;
   const nextVer = randomToken(8);
 
   setDynamicCredentials(
@@ -85,6 +92,14 @@ export async function handleAdminAccount(
     nextHash,
     nextVer,
   );
+  if (nextHash) {
+    await saveWorkerAuth(env as WorkerStateEnv, {
+      username: effectiveUsername,
+      passHash: nextHash,
+      credVersion: nextVer,
+      sessionSecret: nextSecret,
+    });
+  }
 
   sessions.clear();
 

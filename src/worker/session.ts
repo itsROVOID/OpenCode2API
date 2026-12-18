@@ -62,6 +62,14 @@ export function setDynamicPassSalt(salt?: string): void {
   dynamicPassSalt = salt && salt !== "" ? salt : undefined;
 }
 
+export function getDynamicSessionSecret(): string | undefined {
+  return dynamicSecret;
+}
+
+export function setDynamicSessionSecret(secret?: string): void {
+  dynamicSecret = secret && secret !== "" ? secret : undefined;
+}
+
 export function setDynamicCredentials(
   username?: string,
   password?: string,

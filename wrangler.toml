@@ -4,25 +4,17 @@ compatibility_date = "2024-11-11"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-# The local API key clients must present (Authorization: Bearer or x-api-key).
-# Set via wrangler secret or environment variable — do not commit real values.
-API_KEY = ""
 # Set to "true" to enable the keyless anonymous free tier.
 ANONYMOUS = "false"
 # Set to "true" to serve the bundled control WebUI.
 WEBUI_ENABLED = "true"
-# Set via wrangler secret or environment variable — do not commit real values.
-ADMIN_PASSWORD = ""
-# Comma-separated upstream credentials. Leave empty to use the anonymous lane.
-OPENCODE_ZEN_KEYS = ""
-OPENCODE_GO_KEYS = ""
+# Secrets (API_KEY, ADMIN_PASSWORD, OPENCODE_ZEN_KEYS, OPENCODE_GO_KEYS, SESSION_SECRET)
+# should be set via `wrangler secret put` or the Cloudflare dashboard — not as empty [vars].
 # Override the upstream origins when self-hosting a mirror.
 UPSTREAM_ZEN = "https://opencode.ai/zen"
 UPSTREAM_GO = "https://opencode.ai/zen/go"
 UPSTREAM_ANONYMOUS = "https://opencode.ai/inference"
 
-# Optional KV namespace for global cross-edge/cross-device persistence of
-# dashboard metrics and logs. Create with: wrangler kv namespace create STATE_KV
-# [[kv_namespaces]]
-# binding = "STATE_KV"
-# id = "YOUR_KV_NAMESPACE_ID"
+[[kv_namespaces]]
+binding = "STATE_KV"
+id = "e0efb05a12a34f94bf6a993b3d72cb96"

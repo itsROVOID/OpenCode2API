@@ -5,10 +5,11 @@ import {
   SESSION_COOKIE, CRED_COOKIE, SESSION_TTL_MS, SESSION_MAX_AGE_SECONDS,
   sessions, randomToken, constantTimeStringEquals, parseCookies, getValidSession,
   getExpectedPass, getExpectedUser, getDynamicPasswordHash, setDynamicCredentials,
-  getDynamicPassSalt, setDynamicPassSalt,
+  getDynamicPassSalt, setDynamicPassSalt, getDynamicSessionSecret, setDynamicSessionSecret,
   isPasswordConfigured, createSignedCredentialToken, hmacSha256, getSessionSecret,
   createSignedSessionToken, isSecureRequest, buildCookie, type AdminSession,
 } from "./session.js";
+import { saveWorkerAuth, type WorkerStateEnv } from "./state-store.js";
 
 let workerMetrics: Metrics | null = null;
 
@@ -60,12 +61,18 @@ export async function handleAdminSetup(
     return jsonResp({ error: { message: "Password is required" } }, 400, corsHeaders);
   }
 
-  const baseSecret = env?.SESSION_SECRET ?? "";
-  const passSalt = baseSecret || randomToken(16);
-  setDynamicPassSalt(baseSecret ? undefined : passSalt);
-  const passHash = hmacSha256(passSalt, password);
+  const baseSecret = env?.SESSION_SECRET || getDynamicSessionSecret() || randomToken(16);
+  setDynamicSessionSecret(baseSecret);
+  setDynamicPassSalt(baseSecret);
+  const passHash = hmacSha256(baseSecret, password);
   const credVer = randomToken(8);
   setDynamicCredentials(username, password, passHash, credVer);
+  await saveWorkerAuth(env as WorkerStateEnv, {
+    username,
+    passHash,
+    credVersion: credVer,
+    sessionSecret: baseSecret,
+  });
   sessions.clear();
 
   const expires = Date.now() + SESSION_TTL_MS;
@@ -119,7 +126,7 @@ export async function handleAdminLogin(
 
   let authOk = false;
   if (dynHash) {
-    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || "";
+    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || getDynamicSessionSecret() || "";
     const hash = hmacSha256(baseSecret, password);
     authOk = constantTimeStringEquals(username, expectedUser) && constantTimeStringEquals(hash, dynHash);
   } else if (expectedPass) {
@@ -184,7 +191,11 @@ export function handleAdminSession(
   }
   // Sliding session renewal when less than half the TTL remains (cookie auth only).
   const remainingMs = session.expires - Date.now();
-  const headers = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    ...corsHeaders,
+  });
   let effectiveExpires = session.expires;
   let effectiveCsrf = session.csrf;
   const hasCookieAuth = Boolean(parseCookies(request.headers.get("cookie"))[SESSION_COOKIE]);
@@ -319,6 +330,10 @@ export function handleAdminSaveConfig(corsHeaders: Record<string, string>): Resp
 function jsonResp(data: unknown, status: number, cors: Record<string, string>): Response {
   return new Response(JSON.stringify(data) + "\n", {
     status,
-    headers: { "Content-Type": "application/json", ...cors },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...cors,
+    },
   });
 }

@@ -20,6 +20,13 @@ export interface WorkerStateEnv {
   OPENCODE_STATE?: WorkerKVNamespace;
 }
 
+export interface WorkerAuthState {
+  username: string;
+  passHash: string;
+  credVersion: string;
+  sessionSecret: string;
+}
+
 export interface WorkerPersistedState {
   version: 1;
   saved_at: string;
@@ -28,6 +35,7 @@ export interface WorkerPersistedState {
 }
 
 const KV_STATE_KEY = "opencode2api:state:v1";
+const KV_AUTH_KEY = "opencode2api:auth:v1";
 const CACHE_STATE_URL = "https://opencode2api.internal/__state/v1.json";
 
 let isolateLoaded = false;
@@ -46,6 +54,47 @@ export function resetWorkerStateCache(): void {
 
 function getKV(env?: WorkerStateEnv): WorkerKVNamespace | undefined {
   return env?.STATE_KV ?? env?.OPENCODE_STATE;
+}
+
+// loadWorkerAuth loads persisted setup credentials from KV if present.
+export async function loadWorkerAuth(
+  env?: WorkerStateEnv,
+): Promise<WorkerAuthState | null> {
+  const kv = getKV(env);
+  if (!kv) return null;
+  try {
+    const raw = (await kv.get(KV_AUTH_KEY, "json")) as Partial<WorkerAuthState> | null;
+    if (
+      raw &&
+      typeof raw.username === "string" &&
+      typeof raw.passHash === "string" &&
+      typeof raw.sessionSecret === "string"
+    ) {
+      return {
+        username: raw.username,
+        passHash: raw.passHash,
+        credVersion: typeof raw.credVersion === "string" ? raw.credVersion : "v1",
+        sessionSecret: raw.sessionSecret,
+      };
+    }
+  } catch {
+    // Ignore transient KV read errors.
+  }
+  return null;
+}
+
+// saveWorkerAuth persists setup credentials to KV.
+export async function saveWorkerAuth(
+  env: WorkerStateEnv | undefined,
+  auth: WorkerAuthState,
+): Promise<void> {
+  const kv = getKV(env);
+  if (!kv) return;
+  try {
+    await kv.put(KV_AUTH_KEY, JSON.stringify(auth));
+  } catch {
+    // Ignore transient KV write errors.
+  }
 }
 
 function getDefaultCache(): Cache | undefined {
@@ -155,7 +204,7 @@ export async function saveWorkerState(env?: WorkerStateEnv): Promise<void> {
             new Response(serialized, {
               headers: {
                 "Content-Type": "application/json",
-                "Cache-Control": "private, max-age=2592000",
+                "Cache-Control": "max-age=2592000",
               },
             }),
           );

@@ -61,7 +61,11 @@ export function handleAdminLogs(corsHeaders: Record<string, string>, after = 0):
     JSON.stringify({ events, gap: false }) + "\n",
     {
       status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders },
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders,
+      },
     },
   );
 }
