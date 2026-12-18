@@ -24,7 +24,7 @@ function renderDocsSidebar() {
       const id = btn.getAttribute("data-doc-id");
       if (id) {
         siteState.docId = id;
-        const targetPath = id === "overview" ? "/docs" : "/docs/" + id;
+        const targetPath = withBasePath(id === "overview" ? "/docs" : "/docs/" + id);
         if (window.location.pathname !== targetPath) {
           window.history.pushState(null, "", targetPath);
         }
@@ -128,7 +128,7 @@ function initDocsSearch() {
         const id = btn.getAttribute("data-doc-id");
         if (id) {
           siteState.docId = id;
-          const targetPath = id === "overview" ? "/docs" : "/docs/" + id;
+          const targetPath = withBasePath(id === "overview" ? "/docs" : "/docs/" + id);
           if (window.location.pathname !== targetPath) {
             window.history.pushState(null, "", targetPath);
           }

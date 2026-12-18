@@ -40,7 +40,7 @@ function initLandingView() {
     heroDlBtn.addEventListener("click", () => {
       const navLink = document.querySelector('[data-navigate="/download"]');
       if (navLink) navLink.click();
-      else window.history.pushState(null, "", "/download");
+      else window.history.pushState(null, "", withBasePath("/download"));
     });
   }
 
@@ -84,7 +84,7 @@ function initLandingView() {
         closeMenu();
         const navLink = document.querySelector('[data-navigate="/download"]');
         if (navLink) navLink.click();
-        else window.history.pushState(null, "", "/download");
+        else window.history.pushState(null, "", withBasePath("/download"));
       });
     });
   }
@@ -94,7 +94,7 @@ function initLandingView() {
     heroDeployBtn.addEventListener("click", () => {
       const navLink = document.querySelector('[data-navigate="/deploy"]');
       if (navLink) navLink.click();
-      else window.history.pushState(null, "", "/deploy");
+      else window.history.pushState(null, "", withBasePath("/deploy"));
     });
   }
 

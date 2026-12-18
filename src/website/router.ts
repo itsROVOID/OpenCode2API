@@ -13,6 +13,13 @@ export const WEBSITE_ROUTES: readonly WebsiteRoute[] = [
   "docs",
 ] as const;
 
+function stripRepoBasePath(pathname: string): string {
+  const lower = pathname.toLowerCase();
+  if (lower === "/opencode2api") return "/";
+  if (lower.startsWith("/opencode2api/")) return pathname.slice("/opencode2api".length);
+  return pathname;
+}
+
 // parseLocationPath parses a pathname and optional hash into a normalized route and docId.
 export function parseLocationPath(
   pathname?: string,
@@ -20,7 +27,7 @@ export function parseLocationPath(
 ): ParsedRoute {
   const querySplit = (pathname || "/").split("?");
   const firstQueryPart = querySplit[0] ?? "/";
-  const raw = firstQueryPart.split("#")[0] ?? "/";
+  const raw = stripRepoBasePath(firstQueryPart.split("#")[0] ?? "/");
   const clean = raw.endsWith("/") && raw.length > 1 ? raw.slice(0, -1) : raw;
   const pathWithoutExt = clean.endsWith(".html") ? clean.slice(0, -5) : clean;
 

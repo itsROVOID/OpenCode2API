@@ -167,6 +167,10 @@ describe("New Website - Direct Path Navigation & SPA Static Routing", () => {
     assert.deepEqual(parseLocationPath("", "#/deploy"), { route: "deploy", docId: "overview" });
     assert.deepEqual(parseLocationPath("", "#docs/quickstart"), { route: "docs", docId: "quickstart" });
     assert.deepEqual(parseLocationPath("/non-existent-page"), { route: "landing", docId: "overview" });
+    assert.deepEqual(parseLocationPath("/OpenCode2API/"), { route: "landing", docId: "overview" });
+    assert.deepEqual(parseLocationPath("/OpenCode2API/download"), { route: "download", docId: "overview" });
+    assert.deepEqual(parseLocationPath("/OpenCode2API/deploy"), { route: "deploy", docId: "overview" });
+    assert.deepEqual(parseLocationPath("/OpenCode2API/docs/quickstart"), { route: "docs", docId: "quickstart" });
   });
 
   it("uses root-relative asset and social card paths in HTML head", () => {

@@ -53,8 +53,28 @@ function initMobileMenu() {
   });
 }
 
+function getSiteBasePath() {
+  const p = (typeof window !== "undefined" && window.location && window.location.pathname) || "/";
+  const lower = p.toLowerCase();
+  if (lower === "/opencode2api" || lower.startsWith("/opencode2api/")) {
+    return p.slice(0, "/OpenCode2API".length);
+  }
+  return "";
+}
+
+function withBasePath(routePath) {
+  const base = getSiteBasePath();
+  const norm = routePath && routePath.startsWith("/") ? routePath : "/" + (routePath || "");
+  if (!base) return norm;
+  return norm === "/" ? base + "/" : base + norm;
+}
+
 function parseLocationPath(pathname, hash) {
-  const raw = (pathname || "/").split("?")[0].split("#")[0];
+  const rawFull = (pathname || "/").split("?")[0].split("#")[0];
+  const lowerFull = rawFull.toLowerCase();
+  const raw = lowerFull === "/opencode2api"
+    ? "/"
+    : (lowerFull.startsWith("/opencode2api/") ? rawFull.slice("/opencode2api".length) : rawFull);
   const clean = raw.endsWith("/") && raw.length > 1 ? raw.slice(0, -1) : raw;
   const pathWithoutExt = clean.endsWith(".html") ? clean.slice(0, -5) : clean;
   if (pathWithoutExt === "/download") return { route: "download", docId: "overview" };
@@ -133,8 +153,9 @@ function initRouter() {
       const targetUrl = loc.route === "landing"
         ? "/"
         : (loc.route === "docs" ? (loc.docId && loc.docId !== "overview" ? "/docs/" + loc.docId : "/docs") : "/" + loc.route);
-      if (window.location.pathname !== targetUrl) {
-        window.history.pushState(null, "", targetUrl);
+      const targetWithBase = withBasePath(targetUrl);
+      if (window.location.pathname !== targetWithBase) {
+        window.history.pushState(null, "", targetWithBase);
       }
     }
   };
@@ -144,6 +165,10 @@ function initRouter() {
   });
 
   document.querySelectorAll("[data-navigate]").forEach((node) => {
+    const navTarget = node.getAttribute("data-navigate");
+    if (navTarget && node.tagName === "A" && getSiteBasePath()) {
+      node.setAttribute("href", withBasePath(navTarget));
+    }
     node.addEventListener("click", (e) => {
       e.preventDefault();
       const target = node.getAttribute("data-navigate") || "/";
