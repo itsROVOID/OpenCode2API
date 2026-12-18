@@ -123,7 +123,7 @@ export const DEPLOY_VIEW_HTML = `
       <span>1-Click Cloudflare Deploy</span>
     </div>
     <p class="deploy-guide-callout" style="margin-top:8px">Deploy directly to your Cloudflare account using Cloudflare's official Workers Deploy service. Zero setup, zero browser CORS restrictions.</p>
-    <a id="btn-cf-one-click" class="btn-primary cf-one-click-btn" href="https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-top:12px;font-weight:600">
+    <a id="btn-cf-one-click" class="btn-primary cf-one-click-btn" href="https://deploy.workers.cloudflare.com/?url=https://github.com/itsROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-top:12px;font-weight:600">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
       <span>Deploy with Cloudflare Workers ↗</span>
     </a>
@@ -179,7 +179,7 @@ export const DEPLOY_VIEW_HTML = `
     </div>
     <p class="deploy-guide-callout" style="margin-top:8px">Clone the repository and deploy in seconds from your terminal via Cloudflare Wrangler:</p>
     <div class="command-snippet-bar" style="margin-top:8px">
-      <code>git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy</code>
+      <code>git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy</code>
       <button id="btn-copy-wrangler-deploy" class="code-copy-icon-btn" title="Copy command" aria-label="Copy command">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
       </button>
@@ -248,8 +248,8 @@ export const FOOTER_HTML = `
       <span class="footer-credit">Made by <a href="https://rovoid.tech" target="_blank" rel="noopener noreferrer">ROVOID</a></span>
     </div>
     <div class="footer-links">
-      <a href="https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a href="https://github.com/IMROVOID/OpenCode2API/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <a href="https://github.com/itsROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/itsROVOID/OpenCode2API/issues" target="_blank" rel="noopener noreferrer">Issues</a>
       <a href="/docs" data-navigate="/docs">Documentation</a>
       <a href="/download" data-navigate="/download">Download</a>
     </div>

@@ -42,7 +42,7 @@ describe("New Website - Header Navbar", () => {
     assert.match(WEBSITE_HTML, /href="\/deploy"|data-route="deploy"/);
     assert.match(WEBSITE_HTML, /github-repo-card/);
     assert.match(WEBSITE_HTML, /id="github-stars-count"/);
-    assert.match(WEBSITE_HTML, /github\.com\/IMROVOID\/OpenCode2API/);
+    assert.match(WEBSITE_HTML, /github\.com\/itsROVOID\/OpenCode2API/);
     assert.match(WEBSITE_HTML, /id="theme-toggle-btn"/);
     assert.match(WEBSITE_HTML, /id="mobile-menu-toggle"/);
     assert.match(WEBSITE_HTML, /id="mobile-menu-drawer"/);

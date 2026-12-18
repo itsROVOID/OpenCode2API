@@ -6,7 +6,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![npm version](https://img.shields.io/npm/v/opencode2api-proxy.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/opencode2api-proxy)
-[![CI](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml)
+[![CI](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml)
 [![Node.js Version](https://img.shields.io/badge/Node.js-%3E%3D26.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0.2-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
@@ -59,9 +59,9 @@
 
 ## 为什么选择 OpenCode2API？
 
-与其他基础 CLI 封装脚本或同类开源代理相比，`IMROVOID/OpenCode2API` 专为高并发与开发体验打磨：
+与其他基础 CLI 封装脚本或同类开源代理相比，`itsROVOID/OpenCode2API` 专为高并发与开发体验打磨：
 
-| 关键特性 / 痛点 | 普通代理 / 基础 CLI 脚本 | `IMROVOID/OpenCode2API` |
+| 关键特性 / 痛点 | 普通代理 / 基础 CLI 脚本 | `itsROVOID/OpenCode2API` |
 | --- | --- | --- |
 | **协议支持完整度** | 仅支持 OpenAI `/v1/chat/completions` | **三协议齐备：** OpenAI Chat、Responses 及原生 **Anthropic `/v1/messages`** |
 | **运行开销与部署** | 必须安装全局 Node.js + OpenCode CLI 子进程 | **多形态极简部署：** 单文件绿色二进制、1 行 Docker 容器，或 **零本地依赖的 Cloudflare Worker** |
@@ -94,7 +94,7 @@ npx opencode2api-proxy start
 
 ### 方式二：独立预编译可执行文件
 
-前往 [Releases 页面](https://github.com/IMROVOID/OpenCode2API/releases) 下载适用于 Windows、macOS (Apple Silicon / Intel) 或 Linux 的打包归档，解压后运行即可。
+前往 [Releases 页面](https://github.com/itsROVOID/OpenCode2API/releases) 下载适用于 Windows、macOS (Apple Silicon / Intel) 或 Linux 的打包归档，解压后运行即可。
 
 ### 方式三：Cloudflare Workers 无服务器部署
 

@@ -6,7 +6,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![npm version](https://img.shields.io/npm/v/opencode2api-proxy.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/opencode2api-proxy)
-[![CI](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml)
+[![CI](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml)
 [![Node.js Version](https://img.shields.io/badge/Node.js-%3E%3D26.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0.2-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
@@ -69,9 +69,9 @@
 
 ## Why OpenCode2API?
 
-If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code, Cline, Roo Code, or OpenWebUI**, here is how `IMROVOID/OpenCode2API` compares to standard wrappers and forks:
+If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code, Cline, Roo Code, or OpenWebUI**, here is how `itsROVOID/OpenCode2API` compares to standard wrappers and forks:
 
-| Feature / Pain Point | Basic CLI Wrappers & Competing Repos | `IMROVOID/OpenCode2API` |
+| Feature / Pain Point | Basic CLI Wrappers & Competing Repos | `itsROVOID/OpenCode2API` |
 | --- | --- | --- |
 | **Protocol Coverage** | OpenAI `/v1/chat/completions` only | **Triple Protocol:** Native OpenAI Chat, `/v1/responses` (reasoning/streams), and native **Anthropic `/v1/messages`** |
 | **Runtime Footprint** | Requires global Node.js + OpenCode CLI subprocess | Single self-contained binary, 1-command Docker / npm, or zero-local-dependency Cloudflare Worker bundle |
@@ -157,7 +157,7 @@ npx opencode2api-proxy start
 **Option C: Clone from GitHub & build from source**
 
 ```bash
-git clone https://github.com/IMROVOID/OpenCode2API.git
+git clone https://github.com/itsROVOID/OpenCode2API.git
 cd OpenCode2API
 npm install
 npm run build
@@ -224,7 +224,7 @@ Prebuilt archives for every supported platform are attached to each release.
 
 #### Step 1: Download
 
-Grab the archive that matches your platform from the [releases page](https://github.com/IMROVOID/OpenCode2API/releases):
+Grab the archive that matches your platform from the [releases page](https://github.com/itsROVOID/OpenCode2API/releases):
 
 | Target | File |
 |---|---|

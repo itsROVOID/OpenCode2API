@@ -51,12 +51,12 @@ describe("update-checker", () => {
           return new Response(
             JSON.stringify({
               tag_name: "v1.2.0",
-              html_url: "https://github.com/IMROVOID/OpenCode2API/releases/tag/v1.2.0",
+              html_url: "https://github.com/itsROVOID/OpenCode2API/releases/tag/v1.2.0",
               body: "## Release notes\n- Feature updates",
               assets: [
                 {
                   name: "worker.js",
-                  browser_download_url: "https://github.com/IMROVOID/OpenCode2API/releases/download/v1.2.0/worker.js",
+                  browser_download_url: "https://github.com/itsROVOID/OpenCode2API/releases/download/v1.2.0/worker.js",
                   size: 98000,
                 },
               ],
@@ -77,7 +77,7 @@ describe("update-checker", () => {
       assert.equal(result.latest_version, "1.2.0");
       assert.equal(result.update_available, true);
       assert.equal(result.source, "github");
-      assert.equal(result.release_url, "https://github.com/IMROVOID/OpenCode2API/releases/tag/v1.2.0");
+      assert.equal(result.release_url, "https://github.com/itsROVOID/OpenCode2API/releases/tag/v1.2.0");
       assert.equal(result.assets.length, 1);
       assert.equal(result.assets[0]?.name, "worker.js");
     });
@@ -122,7 +122,7 @@ describe("update-checker", () => {
         return new Response(
           JSON.stringify({
             tag_name: "v1.2.0",
-            html_url: "https://github.com/IMROVOID/OpenCode2API/releases/tag/v1.2.0",
+            html_url: "https://github.com/itsROVOID/OpenCode2API/releases/tag/v1.2.0",
             body: "Notes",
             assets: [],
           }),

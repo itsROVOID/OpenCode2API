@@ -88,7 +88,7 @@ function renderUpdateCardHtml(data) {
     );
   }
 
-  const repoUrl = u.repo_url || u.github_url || "https://github.com/IMROVOID/OpenCode2API";
+  const repoUrl = u.repo_url || u.github_url || "https://github.com/itsROVOID/OpenCode2API";
   const isEnabled = isWorker ? (isAvail && state.update.tokenVerified) : isAvail;
 
   return (

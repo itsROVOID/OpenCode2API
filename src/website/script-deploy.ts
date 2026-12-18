@@ -1,6 +1,6 @@
 // Cloudflare deployment controller: token validation, worker script fetching, and fallback code viewer.
 export const WEBSITE_SCRIPT_DEPLOY = `
-const WORKER_RAW_URL = "https://raw.githubusercontent.com/IMROVOID/OpenCode2API/master/worker/worker.js";
+const WORKER_RAW_URL = "https://raw.githubusercontent.com/itsROVOID/OpenCode2API/main/worker/worker.js";
 const DEPLOY_BACKEND_URL = "https://opencode-deploy.roham-andarzgou.workers.dev";
 
 function getDeployApiUrl(path) {
@@ -31,7 +31,7 @@ async function fetchWorkerScriptCode() {
     }
   } catch (err) {}
 
-  viewer.textContent = "// Could not fetch worker.js automatically.\\n// Deploy via 1-Click: https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API\\n// Or run in terminal: git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy";
+  viewer.textContent = "// Could not fetch worker.js automatically.\\n// Deploy via 1-Click: https://deploy.workers.cloudflare.com/?url=https://github.com/itsROVOID/OpenCode2API\\n// Or run in terminal: git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy";
 }
 
 async function verifyTokenInput(token) {
@@ -124,7 +124,7 @@ function initDeployView() {
   const copyWranglerBtn = el("btn-copy-wrangler-deploy");
   if (copyWranglerBtn) {
     copyWranglerBtn.addEventListener("click", () => {
-      copyToClipboard("git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy", "Command");
+      copyToClipboard("git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy", "Command");
       const orig = copyWranglerBtn.innerHTML;
       copyWranglerBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
       setTimeout(() => { copyWranglerBtn.innerHTML = orig; }, 1500);
@@ -207,7 +207,7 @@ function initDeployView() {
   const dlWorkerBtn = el("btn-dl-fallback-worker");
   if (dlWorkerBtn) {
     dlWorkerBtn.addEventListener("click", () => {
-      if (!siteState.workerCode) return window.open("https://github.com/IMROVOID/OpenCode2API/releases/latest/download/worker.js", "_blank");
+      if (!siteState.workerCode) return window.open("https://github.com/itsROVOID/OpenCode2API/releases/latest/download/worker.js", "_blank");
       const url = URL.createObjectURL(new Blob([siteState.workerCode], { type: "application/javascript" }));
       const a = document.createElement("a");
       a.href = url; a.download = "worker.js"; a.click();

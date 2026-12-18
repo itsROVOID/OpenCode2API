@@ -549,7 +549,7 @@ function deriveRequestIDs(headers, body, scope) {
 
 // src/config/version.ts
 var APP_VERSION = "1.2.2";
-var GITHUB_REPO = "IMROVOID/OpenCode2API";
+var GITHUB_REPO = "itsROVOID/OpenCode2API";
 var NPM_PACKAGE = "opencode2api-proxy";
 var CF_API_TOKEN_CREATE_URL = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=OpenCode2API-Updater&accountId=*";
 
@@ -6701,7 +6701,7 @@ function renderUpdateCardHtml(data) {
     );
   }
 
-  const repoUrl = u.repo_url || u.github_url || "https://github.com/IMROVOID/OpenCode2API";
+  const repoUrl = u.repo_url || u.github_url || "https://github.com/itsROVOID/OpenCode2API";
   const isEnabled = isWorker ? (isAvail && state.update.tokenVerified) : isAvail;
 
   return (

@@ -549,7 +549,7 @@ function deriveRequestIDs(headers, body, scope) {
 
 // src/config/version.ts
 var APP_VERSION = "1.2.2";
-var GITHUB_REPO = "IMROVOID/OpenCode2API";
+var GITHUB_REPO = "itsROVOID/OpenCode2API";
 var NPM_PACKAGE = "opencode2api-proxy";
 var CF_API_TOKEN_CREATE_URL = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=OpenCode2API-Updater&accountId=*";
 
@@ -5750,6 +5750,7 @@ function renderModelsCards(paged) {
   return '<div class="models-cards-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
       const tier = entry.tier || "\u2014";
@@ -5760,10 +5761,11 @@ function renderModelsCards(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div><span class="cell-primary" style="font-size:15px">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div><div><span class="cell-primary" style="font-size:15px">' + escapeHtml(displayName) + '</span></div>' +
+        (displayName !== modelName ? '<div style="display:flex;align-items:center;gap:4px;margin-top:2px"><span class="cell-muted" style="font-family:var(--mono);font-size:12px">' + escapeHtml(modelName) + '</span>' : '') +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
-        '</button></div>' +
+        '</button>' + (displayName !== modelName ? '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "\u2014" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +
@@ -5786,6 +5788,7 @@ function renderModelsGrid(paged) {
   return '<div class="models-grid-wrap">' +
     paged.map((entry) => {
       const modelName = entry.model || entry.id || "";
+      const displayName = entry.name && entry.name !== modelName ? entry.name : modelName;
       const testRes = modelsState.testResults[modelName];
       const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
       const tier = entry.tier || "\u2014";
@@ -5796,10 +5799,11 @@ function renderModelsGrid(paged) {
         : (err ? '<span class="badge bad">' + escapeHtml(err) + '</span>' : '<span class="badge ok">available</span>');
       return '<div class="model-card-item">' +
         '<div class="model-card-header">' +
-        '<div style="overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center"><span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
-        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
+        '<div style="overflow:hidden;text-overflow:ellipsis"><div style="display:inline-flex;align-items:center;max-width:100%"><span class="cell-primary" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(displayName) + '</span>' +
+        '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
         '</button></div>' +
+        (displayName !== modelName ? '<div class="cell-muted" style="font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(modelName) + '</div>' : '') + '</div>' +
         '<button class="action-btn icon-only test-btn" data-model="' + escapeHtml(modelName) + '" data-protocol="' + escapeHtml(proto === "\u2014" ? "chat" : proto) + '" title="Test model">' +
         FLASK_ICON +
         '</button>' +
@@ -5957,9 +5961,14 @@ function setupModelsEvents() {
       syncBtn.disabled = true;
       toast("Syncing models from upstream...");
       try {
-        await api("/api/models/sync", { method: "POST" });
-        toast("Models synced successfully");
-        await loadModels();
+        const res = await api("/api/models/sync", { method: "POST" });
+        const syncedCount = res && typeof res.count === "number" ? res.count : null;
+        toast(syncedCount !== null ? ("Synced " + syncedCount + " models from OpenCode") : "Models synced successfully");
+        if (res && Array.isArray(res.models)) {
+          renderModelsPage(res);
+        } else {
+          await loadModels();
+        }
       } catch (err) {
         toast(err.message || "Failed to sync models", true);
       } finally {
@@ -6103,6 +6112,10 @@ const modelsState = {
 
 async function loadModels() {
   const data = await api("/api/debug/models");
+  renderModelsPage(data);
+}
+
+function renderModelsPage(data) {
   modelsState.all = data.models || [];
   const catalog = data.catalog || {};
   el("content").innerHTML = (
@@ -6139,7 +6152,9 @@ function getFilteredModels() {
     if (modelsState.search) {
       const q = modelsState.search.toLowerCase();
       const modelName = m.model || m.id || "";
+      const displayName = m.name || "";
       const match = modelName.toLowerCase().includes(q) ||
+        displayName.toLowerCase().includes(q) ||
         proto.toLowerCase().includes(q) ||
         (m.tier || "").toLowerCase().includes(q) ||
         modelProvider(m).toLowerCase().includes(q);
@@ -6195,16 +6210,24 @@ function renderModelsTable(paged) {
       ? '<tr><td colspan="7">' + renderEmptyState("No models match current filters", '<svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>') + '</td></tr>'
       : paged.map((entry) => {
         const modelName = entry.model || entry.id || "";
+        const displayName = entry.name && entry.name !== modelName ? entry.name : "";
         const testRes = modelsState.testResults[modelName];
         const proto = entry.native_protocol || entry.nativeProtocol || "\u2014";
         const tier = entry.tier || "\u2014";
         const src = entry.protocol_source || entry.protocolSource || "\u2014";
         const err = entry.route_error || entry.routeError || "";
         const prov = modelProvider(entry);
-        let cells = '<td style="width:30%"><span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
-          '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model name">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
-          '</button></td>' +
+        const nameCell = displayName
+          ? '<div class="cell-primary">' + escapeHtml(displayName) + '</div>' +
+            '<div style="display:flex;align-items:center;gap:4px;margin-top:2px"><span class="cell-muted" style="font-family:var(--mono);font-size:12px">' + escapeHtml(modelName) + '</span>' +
+            '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button></div>'
+          : '<span class="cell-primary">' + escapeHtml(modelName) + '</span>' +
+            '<button class="copy-btn" data-copy="' + escapeHtml(modelName) + '" title="Copy model ID">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+            '</button>';
+        let cells = '<td style="width:30%">' + nameCell + '</td>' +
           '<td' + (proto === "\u2014" ? ' class="cell-muted"' : '') + '>' + escapeHtml(proto) + '</td>' +
           '<td' + (tier === "\u2014" ? ' class="cell-muted"' : '') + '>' + escapeHtml(tier) + '</td>' +
           '<td>' + (entry.anonymous ? '<span class="cell-muted">Anonymous</span>' : '<span>' + escapeHtml(prov) + '</span>') + '</td>' +
@@ -6678,7 +6701,7 @@ function renderUpdateCardHtml(data) {
     );
   }
 
-  const repoUrl = u.repo_url || u.github_url || "https://github.com/IMROVOID/OpenCode2API";
+  const repoUrl = u.repo_url || u.github_url || "https://github.com/itsROVOID/OpenCode2API";
   const isEnabled = isWorker ? (isAvail && state.update.tokenVerified) : isAvail;
 
   return (
@@ -14162,9 +14185,7 @@ var KILO_ANONYMOUS_TOKEN = "anonymous";
 var BUILTIN_FREE_MODELS = [
   "beam-free",
   "deepseek-v4.1-flash-free",
-  "deepseek-v4.1-flash",
   "glm-5.3-flash-free",
-  "glm-5.3",
   "mimo-v2.6-flash-free",
   "mimo-v2-pro-free",
   "nemotron-3.5-super-vl-free",
@@ -14554,8 +14575,11 @@ function collectCandidates(env, requestedModel = "") {
     ...zenKeys.map((key) => ({ kind: "opencode", baseURL: zenBase, key }))
   ];
   const isKiloNative = isKiloModelId(requestedModel);
+  const cleanRequested = requestedModel.trim().toLowerCase();
   const ocModel = requestedModel !== "" ? resolveOpenCodeFreeModel(requestedModel) : void 0;
-  const isFree = isKiloNative || requestedModel.toLowerCase().includes("free") || ocModel !== void 0;
+  const isBuiltinFree = BUILTIN_FREE_MODELS.includes(cleanRequested);
+  const isFreeAlias = ocModel !== void 0 && ocModel.toLowerCase() !== cleanRequested;
+  const isFree = isKiloNative || cleanRequested.includes("free") || isBuiltinFree || isGroupAlias(cleanRequested) || isFreeAlias;
   const kiloCandidates = kiloFallbackChain(requestedModel).map(
     (modelOverride) => ({
       kind: "kilo",
@@ -14589,8 +14613,13 @@ function collectCandidates(env, requestedModel = "") {
 }
 function inferProtocol(model) {
   const m = model.toLowerCase();
-  if (m.includes("crouton") || m.includes("gpt-") || m.includes("muse")) return "responses";
-  if (m.includes("claude-") || m.includes("qwen3")) return "anthropic";
+  if (m.includes("decision") || m.startsWith("jev-")) return "systemone";
+  if (m.includes("crouton") || m.includes("gpt-") || m.includes("muse") || m.startsWith("grok-") || m.startsWith("subq-savant")) {
+    return "responses";
+  }
+  if (m.includes("claude-")) return "anthropic";
+  if (m.startsWith("qwen3.8-max") || m.startsWith("qwen3.8-omni")) return "chat";
+  if (m.includes("qwen3")) return "anthropic";
   return void 0;
 }
 function prepareCandidateRequest(candidate, protocol, payload, ids, clientWantsStream) {
@@ -15824,6 +15853,62 @@ function detectProtocolFromModel(model) {
   if (typeStr === "systemone") return "systemone";
   return void 0;
 }
+var NON_LLM_MODEL_TYPES = /* @__PURE__ */ new Set([
+  "embedding",
+  "embeddings",
+  "video",
+  "videos",
+  "image",
+  "images",
+  "speech",
+  "tts",
+  "transcription",
+  "transcriptions",
+  "audio"
+]);
+function isUnsupportedNonLlmModel(model) {
+  const api = model["api"];
+  if (isPlainObject(api)) {
+    if (isPlainObject(api["chat-completions"]) || isPlainObject(api["chat"]) || isPlainObject(api["responses"]) || isPlainObject(api["messages"]) || isPlainObject(api["systemone"])) {
+      return false;
+    }
+  }
+  const typeStr = stringAt(model, "type").toLowerCase();
+  if (NON_LLM_MODEL_TYPES.has(typeStr)) {
+    return true;
+  }
+  const recApi = stringAt(model, "recommended_api").toLowerCase();
+  if (NON_LLM_MODEL_TYPES.has(recApi)) {
+    return true;
+  }
+  return false;
+}
+function detectIsFreeFromModel(model) {
+  const cost = model["cost"];
+  if (isPlainObject(cost)) {
+    const text = cost["text"];
+    if (isPlainObject(text) && isPlainObject(text["input"])) {
+      const price = text["input"]["price"];
+      if (typeof price === "number") {
+        return price === 0;
+      }
+    }
+    const input = cost["input"];
+    if (typeof input === "number") {
+      return input === 0;
+    }
+  }
+  const pricing = model["pricing"];
+  if (isPlainObject(pricing)) {
+    const prompt = pricing["prompt"];
+    if (typeof prompt === "number") return prompt === 0;
+    if (typeof prompt === "string" && prompt.trim() !== "") {
+      const num = Number(prompt);
+      if (!Number.isNaN(num)) return num === 0;
+    }
+  }
+  return void 0;
+}
 function parseModelsWithMetadata(body, source = "auto") {
   let payload;
   try {
@@ -15841,11 +15926,16 @@ function parseModelsWithMetadata(body, source = "auto") {
     if (id === "") {
       continue;
     }
+    if (isUnsupportedNonLlmModel(raw)) {
+      continue;
+    }
     ids.push(id);
     const metadata = parseMetadata(raw);
     const protocol = detectProtocolFromModel(raw);
+    const name = stringAt(raw, "name") || void 0;
     const ownedBy = stringAt(raw, "owned_by") || (source === "kilo" || id.includes("/") ? "kilo" : "opencode");
-    models.push({ id, metadata, protocol, ownedBy });
+    const isFree = detectIsFreeFromModel(raw);
+    models.push({ id, name, metadata, protocol, ownedBy, isFree });
   }
   return { models, ids };
 }
@@ -16038,39 +16128,54 @@ function getBuiltinMetadata(id) {
   };
 }
 async function handleWorkerModelsResponse(env, corsHeaders) {
-  const hasGo = (env.OPENCODE_GO_KEYS ?? "").trim() !== "";
-  const baseURL = hasGo ? env.UPSTREAM_GO ?? DEFAULT_GO2 : env.UPSTREAM_ZEN ?? DEFAULT_ZEN2;
-  const rawKey = hasGo ? env.OPENCODE_GO_KEYS : env.OPENCODE_ZEN_KEYS;
-  const key = (rawKey ?? "").split(",")[0]?.trim() || ANONYMOUS_CREDENTIAL;
+  const zenBase = env.UPSTREAM_ZEN ?? DEFAULT_ZEN2;
+  const goBase = env.UPSTREAM_GO ?? DEFAULT_GO2;
+  const zenKey = (env.OPENCODE_ZEN_KEYS ?? "").split(/[,\n]/)[0]?.trim() || ANONYMOUS_CREDENTIAL;
+  const goKey = (env.OPENCODE_GO_KEYS ?? "").split(/[,\n]/)[0]?.trim() || "";
   const discoveredMap = /* @__PURE__ */ new Map();
-  try {
-    const res = await fetch(`${baseURL.replace(/\/+$/, "")}/v1/models`, {
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "User-Agent": V2_USER_AGENT,
-        "x-opencode-client": "cli"
+  const targets = [{ baseURL: zenBase, key: zenKey }];
+  if (zenKey !== ANONYMOUS_CREDENTIAL) {
+    targets.push({ baseURL: zenBase, key: ANONYMOUS_CREDENTIAL });
+  }
+  if (goKey !== "") {
+    targets.push({ baseURL: goBase, key: goKey });
+  }
+  await Promise.all(
+    targets.map(async ({ baseURL, key }) => {
+      try {
+        const res = await fetch(`${baseURL.replace(/\/+$/, "")}/v1/models`, {
+          headers: {
+            Authorization: `Bearer ${key}`,
+            "User-Agent": V2_USER_AGENT,
+            "x-opencode-client": "cli"
+          }
+        });
+        if (res.ok) {
+          const text = await res.text();
+          const parsed = parseModelsWithMetadata(text, "opencode");
+          for (const m of parsed.models) {
+            if (!discoveredMap.has(m.id)) {
+              discoveredMap.set(m.id, {
+                metadata: m.metadata,
+                protocol: m.protocol ?? "chat",
+                ownedBy: m.ownedBy ?? (m.id.includes("/") ? "kilo" : "opencode")
+              });
+            }
+          }
+        }
+      } catch {
       }
-    });
-    if (res.ok) {
-      const text = await res.text();
-      const parsed = parseModelsWithMetadata(text, "opencode");
-      for (const m of parsed.models) {
-        discoveredMap.set(m.id, {
-          metadata: m.metadata,
-          protocol: m.protocol ?? "chat",
-          ownedBy: m.ownedBy ?? (m.id.includes("/") ? "kilo" : "opencode")
+    })
+  );
+  if (discoveredMap.size === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!discoveredMap.has(id)) {
+        discoveredMap.set(id, {
+          metadata: getBuiltinMetadata(id),
+          protocol: id.includes("crouton") ? "responses" : "chat",
+          ownedBy: id.includes("/") ? "kilo" : "opencode"
         });
       }
-    }
-  } catch {
-  }
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!discoveredMap.has(id)) {
-      discoveredMap.set(id, {
-        metadata: getBuiltinMetadata(id),
-        protocol: id.includes("crouton") ? "responses" : "chat",
-        ownedBy: id.includes("/") ? "kilo" : "opencode"
-      });
     }
   }
   const data = Array.from(discoveredMap.entries()).map(
@@ -16120,6 +16225,14 @@ async function fetchTierModels(baseURL, key) {
 
 // src/worker/admin-models.ts
 var modelsCache;
+var ANONYMOUS_CREDENTIAL2 = "public";
+function mergeDiscovered(target, incoming) {
+  for (const m of incoming.models) {
+    if (!target.has(m.id)) {
+      target.set(m.id, m);
+    }
+  }
+}
 async function getOrDiscoverWorkerModels(env, force = false) {
   if (!force && modelsCache && Date.now() - modelsCache.fetchedAt < 3e5) {
     return modelsCache;
@@ -16127,42 +16240,55 @@ async function getOrDiscoverWorkerModels(env, force = false) {
   const { zenKeys, goKeys } = parseWorkerKeys(env);
   const zenBase = env.UPSTREAM_ZEN ?? "https://opencode.ai/zen";
   const goBase = env.UPSTREAM_GO ?? "https://opencode.ai/zen/go";
-  let zenDiscovered = {
-    ids: [],
-    models: []
-  };
-  let goDiscovered = {
-    ids: [],
-    models: []
-  };
+  const zenMap = /* @__PURE__ */ new Map();
+  const goMap = /* @__PURE__ */ new Map();
+  const errors = [];
+  let successes = 0;
   const fetches = [];
-  if (zenKeys.length > 0) {
+  const zenCreds = Array.from(/* @__PURE__ */ new Set([...zenKeys, ANONYMOUS_CREDENTIAL2]));
+  for (const key of zenCreds) {
     fetches.push(
-      fetchTierModels(zenBase, zenKeys[0]).then((res) => {
-        zenDiscovered = res;
-      }).catch(() => {
+      fetchTierModels(zenBase, key).then((res) => {
+        mergeDiscovered(zenMap, res);
+        successes++;
+      }).catch((err) => {
+        errors.push(`zen: ${err instanceof Error ? err.message : String(err)}`);
       })
     );
   }
-  if (goKeys.length > 0) {
+  for (const key of goKeys) {
     fetches.push(
-      fetchTierModels(goBase, goKeys[0]).then((res) => {
-        goDiscovered = res;
-      }).catch(() => {
+      fetchTierModels(goBase, key).then((res) => {
+        mergeDiscovered(goMap, res);
+        successes++;
+      }).catch((err) => {
+        errors.push(`go: ${err instanceof Error ? err.message : String(err)}`);
       })
     );
   }
   if (fetches.length > 0) {
     await Promise.all(fetches);
   }
+  if (force && fetches.length > 0 && successes === 0) {
+    throw new Error(errors[0] || "Failed to sync models from upstream");
+  }
+  const zenDiscovered = {
+    ids: Array.from(zenMap.keys()),
+    models: Array.from(zenMap.values())
+  };
+  const goDiscovered = {
+    ids: Array.from(goMap.keys()),
+    models: Array.from(goMap.values())
+  };
   const zenSet = new Set(zenDiscovered.ids);
   const goSet = new Set(goDiscovered.ids);
   const modelMap = /* @__PURE__ */ new Map();
   for (const item of zenDiscovered.models) {
-    const isFree = item.id.includes("free") || BUILTIN_FREE_MODELS.includes(item.id);
+    const isFree = item.isFree === true || item.isFree !== false && (item.id.includes("free") || BUILTIN_FREE_MODELS.includes(item.id));
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     modelMap.set(item.id, {
       id: item.id,
+      name: item.name ?? item.id,
       model: item.id,
       tier: "zen",
       protocol: proto,
@@ -16187,7 +16313,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
     });
   }
   for (const item of goDiscovered.models) {
-    const isFree = item.id.includes("free") || BUILTIN_FREE_MODELS.includes(item.id);
+    const isFree = item.isFree === true || item.isFree !== false && (item.id.includes("free") || BUILTIN_FREE_MODELS.includes(item.id));
     const proto = item.protocol ?? (item.id.includes("crouton") ? "responses" : "chat");
     const existing = modelMap.get(item.id);
     if (existing) {
@@ -16195,6 +16321,7 @@ async function getOrDiscoverWorkerModels(env, force = false) {
     } else {
       modelMap.set(item.id, {
         id: item.id,
+        name: item.name ?? item.id,
         model: item.id,
         tier: goKeys.length > 0 ? "go" : isFree ? "zen" : "",
         protocol: proto,
@@ -16219,35 +16346,38 @@ async function getOrDiscoverWorkerModels(env, force = false) {
       });
     }
   }
-  for (const id of BUILTIN_FREE_MODELS) {
-    if (!modelMap.has(id)) {
-      const meta = getBuiltinMetadata(id);
-      const proto = id.includes("crouton") ? "responses" : "chat";
-      const isKilo = id.includes("/");
-      modelMap.set(id, {
-        id,
-        model: id,
-        tier: isKilo ? "kilo" : "zen",
-        protocol: proto,
-        native_protocol: proto,
-        nativeProtocol: proto,
-        protocol_source: "upstream",
-        protocolSource: "upstream",
-        availableZen: !isKilo,
-        availableGo: false,
-        anonymous: true,
-        route_error: "",
-        routeError: "",
-        provider: resolveProviderName(id),
-        context_window: meta.contextWindow,
-        context_length: meta.contextWindow,
-        input_modalities: meta.inputModalities,
-        output_modalities: meta.outputModalities,
-        tool_call: meta.toolCall,
-        reasoning: meta.reasoning,
-        structured_output: meta.structuredOutput,
-        metadata: meta
-      });
+  if (zenDiscovered.models.length === 0 && goDiscovered.models.length === 0) {
+    for (const id of BUILTIN_FREE_MODELS) {
+      if (!modelMap.has(id)) {
+        const meta = getBuiltinMetadata(id);
+        const proto = id.includes("crouton") ? "responses" : "chat";
+        const isKilo = id.includes("/");
+        modelMap.set(id, {
+          id,
+          name: id,
+          model: id,
+          tier: isKilo ? "kilo" : "zen",
+          protocol: proto,
+          native_protocol: proto,
+          nativeProtocol: proto,
+          protocol_source: "upstream",
+          protocolSource: "upstream",
+          availableZen: !isKilo,
+          availableGo: false,
+          anonymous: true,
+          route_error: "",
+          routeError: "",
+          provider: resolveProviderName(id),
+          context_window: meta.contextWindow,
+          context_length: meta.contextWindow,
+          input_modalities: meta.inputModalities,
+          output_modalities: meta.outputModalities,
+          tool_call: meta.toolCall,
+          reasoning: meta.reasoning,
+          structured_output: meta.structuredOutput,
+          metadata: meta
+        });
+      }
     }
   }
   const allModels = Array.from(modelMap.values());
@@ -16292,19 +16422,50 @@ async function handleAdminModels(env, corsHeaders) {
     }) + "\n",
     {
       status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders }
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders
+      }
     }
   );
 }
 async function handleAdminSyncModels(env, corsHeaders) {
-  const result = await getOrDiscoverWorkerModels(env, true);
-  return new Response(
-    JSON.stringify({ synced: true, count: result.catalog.total }) + "\n",
-    {
-      status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders }
-    }
-  );
+  try {
+    const result = await getOrDiscoverWorkerModels(env, true);
+    return new Response(
+      JSON.stringify({
+        synced: true,
+        count: result.catalog.total,
+        models: result.models,
+        keys: result.keys,
+        metadata: { ready: true, models: result.models.length, stale: false },
+        catalog: result.catalog,
+        last_inference: null
+      }) + "\n",
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          ...corsHeaders
+        }
+      }
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return new Response(
+      JSON.stringify({ synced: false, error: { message } }) + "\n",
+      {
+        status: 502,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          ...corsHeaders
+        }
+      }
+    );
+  }
 }
 
 // src/worker/http.ts

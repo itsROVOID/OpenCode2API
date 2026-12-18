@@ -1,6 +1,6 @@
 // Application version and repository identifiers.
 export const APP_VERSION = "1.2.2";
-export const GITHUB_REPO = "IMROVOID/OpenCode2API";
+export const GITHUB_REPO = "itsROVOID/OpenCode2API";
 export const NPM_PACKAGE = "opencode2api-proxy";
 
 // Cloudflare API token creation URL with workers_scripts (edit) and account_settings (read) pre-selected.

@@ -2254,7 +2254,7 @@ blockquote {
       <a class="nav-link" href="/docs" data-route="docs" class="nav-link active" data-navigate="/docs">Documentation</a>
     </nav>
     <div class="header-actions">
-      <a href="https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" class="github-repo-card" title="Star on GitHub" aria-label="Star OpenCode2API on GitHub">
+      <a href="https://github.com/itsROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" class="github-repo-card" title="Star on GitHub" aria-label="Star OpenCode2API on GitHub">
         <svg class="gh-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
         <span class="gh-text">STAR</span>
         <span class="github-star-badge" id="github-stars-count">...</span>
@@ -2576,7 +2576,7 @@ blockquote {
       <span>1-Click Cloudflare Deploy</span>
     </div>
     <p class="deploy-guide-callout" style="margin-top:8px">Deploy directly to your Cloudflare account using Cloudflare's official Workers Deploy service. Zero setup, zero browser CORS restrictions.</p>
-    <a id="btn-cf-one-click" class="btn-primary cf-one-click-btn" href="https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-top:12px;font-weight:600">
+    <a id="btn-cf-one-click" class="btn-primary cf-one-click-btn" href="https://deploy.workers.cloudflare.com/?url=https://github.com/itsROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin-top:12px;font-weight:600">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
       <span>Deploy with Cloudflare Workers ↗</span>
     </a>
@@ -2632,7 +2632,7 @@ blockquote {
     </div>
     <p class="deploy-guide-callout" style="margin-top:8px">Clone the repository and deploy in seconds from your terminal via Cloudflare Wrangler:</p>
     <div class="command-snippet-bar" style="margin-top:8px">
-      <code>git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy</code>
+      <code>git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy</code>
       <button id="btn-copy-wrangler-deploy" class="code-copy-icon-btn" title="Copy command" aria-label="Copy command">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
       </button>
@@ -2699,8 +2699,8 @@ blockquote {
       <span class="footer-credit">Made by <a href="https://rovoid.tech" target="_blank" rel="noopener noreferrer">ROVOID</a></span>
     </div>
     <div class="footer-links">
-      <a href="https://github.com/IMROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a href="https://github.com/IMROVOID/OpenCode2API/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <a href="https://github.com/itsROVOID/OpenCode2API" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/itsROVOID/OpenCode2API/issues" target="_blank" rel="noopener noreferrer">Issues</a>
       <a href="/docs" data-navigate="/docs">Documentation</a>
       <a href="/download" data-navigate="/download">Download</a>
     </div>
@@ -3320,7 +3320,7 @@ async function fetchGitHubStars() {
   try {
     const cached = sessionStorage.getItem("opencode_gh_stars");
     if (cached) { starsEl.textContent = cached; return; }
-    const resp = await fetch("https://api.github.com/repos/IMROVOID/OpenCode2API");
+    const resp = await fetch("https://api.github.com/repos/itsROVOID/OpenCode2API");
     if (resp.ok) {
       const data = await resp.json();
       const count = Number(data.stargazers_count) || 0;
@@ -3419,7 +3419,7 @@ function initLandingView() {
 
 
 const FALLBACK_VERSION = "1.2.0";
-const REPO_SLUG = "IMROVOID/OpenCode2API";
+const REPO_SLUG = "itsROVOID/OpenCode2API";
 
 async function fetchLatestRelease() {
   const tagEl = el("download-release-tag");
@@ -3634,7 +3634,7 @@ function renderDeployResult(data) {
 }
 
 
-const WORKER_RAW_URL = "https://raw.githubusercontent.com/IMROVOID/OpenCode2API/master/worker/worker.js";
+const WORKER_RAW_URL = "https://raw.githubusercontent.com/itsROVOID/OpenCode2API/main/worker/worker.js";
 const DEPLOY_BACKEND_URL = "https://opencode-deploy.roham-andarzgou.workers.dev";
 
 function getDeployApiUrl(path) {
@@ -3665,7 +3665,7 @@ async function fetchWorkerScriptCode() {
     }
   } catch (err) {}
 
-  viewer.textContent = "// Could not fetch worker.js automatically.\n// Deploy via 1-Click: https://deploy.workers.cloudflare.com/?url=https://github.com/IMROVOID/OpenCode2API\n// Or run in terminal: git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy";
+  viewer.textContent = "// Could not fetch worker.js automatically.\n// Deploy via 1-Click: https://deploy.workers.cloudflare.com/?url=https://github.com/itsROVOID/OpenCode2API\n// Or run in terminal: git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy";
 }
 
 async function verifyTokenInput(token) {
@@ -3758,7 +3758,7 @@ function initDeployView() {
   const copyWranglerBtn = el("btn-copy-wrangler-deploy");
   if (copyWranglerBtn) {
     copyWranglerBtn.addEventListener("click", () => {
-      copyToClipboard("git clone https://github.com/IMROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy", "Command");
+      copyToClipboard("git clone https://github.com/itsROVOID/OpenCode2API.git && cd OpenCode2API && npx wrangler deploy", "Command");
       const orig = copyWranglerBtn.innerHTML;
       copyWranglerBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
       setTimeout(() => { copyWranglerBtn.innerHTML = orig; }, 1500);
@@ -3841,7 +3841,7 @@ function initDeployView() {
   const dlWorkerBtn = el("btn-dl-fallback-worker");
   if (dlWorkerBtn) {
     dlWorkerBtn.addEventListener("click", () => {
-      if (!siteState.workerCode) return window.open("https://github.com/IMROVOID/OpenCode2API/releases/latest/download/worker.js", "_blank");
+      if (!siteState.workerCode) return window.open("https://github.com/itsROVOID/OpenCode2API/releases/latest/download/worker.js", "_blank");
       const url = URL.createObjectURL(new Blob([siteState.workerCode], { type: "application/javascript" }));
       const a = document.createElement("a");
       a.href = url; a.download = "worker.js"; a.click();

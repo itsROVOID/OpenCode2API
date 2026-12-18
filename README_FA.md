@@ -6,7 +6,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![npm version](https://img.shields.io/npm/v/opencode2api-proxy.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/opencode2api-proxy)
-[![CI](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/IMROVOID/OpenCode2API/actions/workflows/test.yml)
+[![CI](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml/badge.svg)](https://github.com/itsROVOID/OpenCode2API/actions/workflows/test.yml)
 [![Node.js Version](https://img.shields.io/badge/Node.js-%3E%3D26.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0.2-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
@@ -59,7 +59,7 @@
 
 ## چرا OpenCode2API؟ (جدول مقایسه)
 
-| قابلیت / چالش | اسکریپت‌ها و پروکسی‌های معمولی | `IMROVOID/OpenCode2API` |
+| قابلیت / چالش | اسکریپت‌ها و پروکسی‌های معمولی | `itsROVOID/OpenCode2API` |
 | --- | --- | --- |
 | **پروتکل‌های تحت پوشش** | فقط OpenAI `/v1/chat/completions` | **سه پروتکل کامل:** چت OpenAI، ساختار Responses و کلاینت بومی **Anthropic `/v1/messages`** |
 | **روش و سادگی اجرا** | نیازمند نصب پردردسر CLI و پراسس‌های پس‌زمینه | باینری تک‌فایلی، دستور ۱‌خطی داکر یا **استقرار ابری صفر‌وابستگی روی Cloudflare Workers** |
@@ -92,7 +92,7 @@ npx opencode2api-proxy start
 
 ### روش ۲: فایل اجرایی مستقل و بیلدشده
 
-از بخش [Releases در گیت‌هاب](https://github.com/IMROVOID/OpenCode2API/releases)، نسخه هماهنگ با سیستم‌عامل خود (ویندوز، مک با پردازنده M-Series یا اینتل، یا لینوکس) را دانلود کرده و مستقیماً اجرا کنید.
+از بخش [Releases در گیت‌هاب](https://github.com/itsROVOID/OpenCode2API/releases)، نسخه هماهنگ با سیستم‌عامل خود (ویندوز، مک با پردازنده M-Series یا اینتل، یا لینوکس) را دانلود کرده و مستقیماً اجرا کنید.
 
 ### روش ۳: سرورلس روی Cloudflare Workers (پیشنهادی)
 

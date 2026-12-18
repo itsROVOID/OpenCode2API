@@ -1,7 +1,7 @@
 // Download page controller: release asset links, platform highlighting, and archive download handlers.
 export const WEBSITE_SCRIPT_DOWNLOAD = `
 const FALLBACK_VERSION = "1.2.0";
-const REPO_SLUG = "IMROVOID/OpenCode2API";
+const REPO_SLUG = "itsROVOID/OpenCode2API";
 
 async function fetchLatestRelease() {
   const tagEl = el("download-release-tag");

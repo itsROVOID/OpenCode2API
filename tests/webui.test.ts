@@ -113,7 +113,7 @@ describe("WebUI document markup & responsiveness", () => {
     assert.match(WEBUI_SCRIPT, /section-updates/);
     assert.match(WEBUI_SCRIPT, /Latest Version/);
     assert.match(WEBUI_SCRIPT, /update-github-link/);
-    assert.match(WEBUI_SCRIPT, /https:\/\/github\.com\/IMROVOID\/OpenCode2API/);
+    assert.match(WEBUI_SCRIPT, /https:\/\/github\.com\/itsROVOID\/OpenCode2API/);
     assert.match(WEBUI_STYLES, /\.update-card/);
     assert.match(WEBUI_STYLES, /\.sidebar-update-btn/);
     assert.match(WEBUI_STYLES, /#btn-reset-defaults\s*\{[^}]*background:\s*transparent/);
@@ -139,7 +139,7 @@ describe("WebUI document markup & responsiveness", () => {
     assert.match(upToDateHtml, /Latest Version/);
     assert.match(upToDateHtml, /Up to date/);
     assert.match(upToDateHtml, /update-github-link/);
-    assert.match(upToDateHtml, /https:\/\/github\.com\/IMROVOID\/OpenCode2API/);
+    assert.match(upToDateHtml, /https:\/\/github\.com\/itsROVOID\/OpenCode2API/);
     assert.match(upToDateHtml, /GitHub Repo/);
 
     const updateAvailableHtml = renderCard({

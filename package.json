@@ -39,12 +39,12 @@
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/IMROVOID/OpenCode2API.git"
+    "url": "git+https://github.com/itsROVOID/OpenCode2API.git"
   },
   "bugs": {
-    "url": "https://github.com/IMROVOID/OpenCode2API/issues"
+    "url": "https://github.com/itsROVOID/OpenCode2API/issues"
   },
-  "homepage": "https://github.com/IMROVOID/OpenCode2API#readme",
+  "homepage": "https://github.com/itsROVOID/OpenCode2API#readme",
   "devDependencies": {
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",

@@ -15,7 +15,7 @@ async function fetchGitHubStars() {
   try {
     const cached = sessionStorage.getItem("opencode_gh_stars");
     if (cached) { starsEl.textContent = cached; return; }
-    const resp = await fetch("https://api.github.com/repos/IMROVOID/OpenCode2API");
+    const resp = await fetch("https://api.github.com/repos/itsROVOID/OpenCode2API");
     if (resp.ok) {
       const data = await resp.json();
       const count = Number(data.stargazers_count) || 0;
