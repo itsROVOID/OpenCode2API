@@ -2,6 +2,7 @@ import { getValidSession } from "./session.js";
 import { forwardWithUnlimitedGuard } from "./unlimited.js";
 import { getWorkerMetrics } from "./admin.js";
 import { addWorkerLog } from "./admin-logs.js";
+import { saveWorkerState, scheduleWorkerStateSave, type WorkerExecutionContext, type WorkerStateEnv } from "./state-store.js";
 import { deriveRequestIDs } from "../protocol/request-identity.js";
 import { headersToDict } from "./http.js";
 import type { Protocol } from "../types/config.js";
@@ -12,8 +13,9 @@ export async function handleAdminDebugInference(
   request: Request,
   env: WorkerEnv,
   corsHeaders: Record<string, string>,
+  ctx?: WorkerExecutionContext,
 ): Promise<Response> {
-  const session = getValidSession(request);
+  const session = getValidSession(request, env as never);
   if (!session) {
     return new Response(
       JSON.stringify({ error: { message: "Session invalid or expired" } }) + "\n",
@@ -63,7 +65,78 @@ export async function handleAdminDebugInference(
       corsHeaders,
     );
     if (payload.stream === true && upstreamResp.status >= 200 && upstreamResp.status < 300) {
-      return new Response(upstreamResp.body, {
+      let recorded = false;
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const finishStream = (outcome: string): void => {
+        if (recorded) return;
+        recorded = true;
+        const duration_ms = Date.now() - started;
+        addWorkerLog(
+          outcome === "success" ? "info" : "warn",
+          `Playground debug stream ${model} -> ${upstreamResp.status} (${duration_ms}ms, ${outcome})`,
+          "playground",
+        );
+        getWorkerMetrics().record("/api/debug/inference", upstreamResp.status, duration_ms, {
+          modelAlias: "",
+          model,
+          tier: "zen",
+          protocol,
+          request: ids.request,
+          session: ids.session,
+          keyId: "",
+          channel: "playground",
+          anonymous: true,
+          proxy: "cloudflare-worker",
+          attempts: 1,
+          legs: [],
+          stop: "",
+          tail: "",
+          stream: true,
+          serverKeyId: "",
+          shaped: false,
+          toolAlias: "",
+          usage: undefined,
+          usageReported: false,
+          attemptOutcome: outcome,
+          outcome,
+        });
+        void saveWorkerState(env as WorkerStateEnv)
+          .catch(() => undefined)
+          .finally(resolveDone);
+      };
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(donePromise);
+      }
+      let outBody: ReadableStream<Uint8Array> | null = upstreamResp.body;
+      if (upstreamResp.body) {
+        const reader = upstreamResp.body.getReader();
+        outBody = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                finishStream("success");
+                controller.close();
+                return;
+              }
+              controller.enqueue(value);
+            } catch (err) {
+              finishStream("stream_error");
+              controller.error(err);
+            }
+          },
+          async cancel(reason) {
+            finishStream("cancelled");
+            await reader.cancel(reason).catch(() => undefined);
+          },
+        });
+      } else {
+        finishStream("success");
+      }
+      return new Response(outBody, {
         status: upstreamResp.status,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -100,6 +173,7 @@ export async function handleAdminDebugInference(
       attemptOutcome: ok ? "success" : "failed",
       outcome: ok ? "success" : "failed",
     });
+    scheduleWorkerStateSave(env as WorkerStateEnv, ctx);
     let respBody: unknown = null;
     try {
       const text = await upstreamResp.text();
@@ -122,6 +196,32 @@ export async function handleAdminDebugInference(
   } catch (err: unknown) {
     const duration_ms = Date.now() - started;
     const message = err instanceof Error ? err.message : String(err);
+    addWorkerLog("error", `Playground debug inference ${model} failed: ${message}`, "playground");
+    getWorkerMetrics().record("/api/debug/inference", 500, duration_ms, {
+      modelAlias: "",
+      model,
+      tier: "zen",
+      protocol,
+      request: ids.request,
+      session: ids.session,
+      keyId: "",
+      channel: "playground",
+      anonymous: true,
+      proxy: "cloudflare-worker",
+      attempts: 1,
+      legs: [],
+      stop: "",
+      tail: "",
+      stream: payload.stream === true,
+      serverKeyId: "",
+      shaped: false,
+      toolAlias: "",
+      usage: undefined,
+      usageReported: false,
+      attemptOutcome: "failed",
+      outcome: "failed",
+    });
+    scheduleWorkerStateSave(env as WorkerStateEnv, ctx);
     return new Response(
       JSON.stringify({
         ok: false,

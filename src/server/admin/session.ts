@@ -27,6 +27,21 @@ export interface AdminSession {
 // its digest.
 export class SessionStore {
   private readonly sessions = new Map<string, AdminSession>();
+  private readonly changeListeners = new Set<() => void>();
+
+  // onChange registers a listener invoked whenever sessions are created, renewed, or dropped.
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private notifyChange(): void {
+    for (const listener of this.changeListeners) {
+      listener();
+    }
+  }
 
   // create issues a new session and returns its token and CSRF token.
   create(username: string, authVersion: string, ttlMinutes: number): {
@@ -49,7 +64,23 @@ export class SessionStore {
       csrf,
       expires,
     });
+    this.notifyChange();
     return { token, csrf };
+  }
+
+  // renew extends a valid session's expiration time and returns the updated record.
+  renew(token: string, ttlMinutes: number): AdminSession | undefined {
+    const session = this.get(token);
+    if (session === undefined) {
+      return undefined;
+    }
+    const minutes =
+      Number.isFinite(ttlMinutes) && ttlMinutes > 0
+        ? ttlMinutes
+        : DEFAULT_SESSION_TTL_MINUTES;
+    session.expires = Date.now() + minutes * 60_000;
+    this.notifyChange();
+    return session;
   }
 
   // get returns the session a token belongs to, or undefined when it is
@@ -72,12 +103,17 @@ export class SessionStore {
 
   // drop removes a session.
   drop(token: string): void {
-    this.sessions.delete(digest(token));
+    if (this.sessions.delete(digest(token))) {
+      this.notifyChange();
+    }
   }
 
   // dropAll removes every session, which a password change forces.
   dropAll(): void {
-    this.sessions.clear();
+    if (this.sessions.size > 0) {
+      this.sessions.clear();
+      this.notifyChange();
+    }
   }
 
   // count reports how many sessions the store holds.

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebUIServer } from "./server.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { writeAdminError, writeAdminJSON } from "./responses.js";
-import { authVersionOf, DEFAULT_SESSION_TTL_MINUTES } from "./session.js";
+import { authVersionOf, DEFAULT_SESSION_TTL_MINUTES, SESSION_COOKIE } from "./session.js";
 import { hashPassword } from "./server.js";
 import { isPlainObject, stringAt } from "../../protocol/json-util.js";
 import type { Config } from "../../types/config.js";
@@ -99,7 +99,7 @@ export async function handleSetup(
     "Set-Cookie",
     server.sessionCookie(token, ttl * 60, server.isSecure(request)),
   );
-  void server.stateManager?.saveNow().catch(() => undefined);
+  await server.stateManager?.saveNow().catch(() => undefined);
   writeAdminJSON(
     response,
     200,
@@ -160,7 +160,7 @@ export async function handleLogin(
       "Set-Cookie",
       server.sessionCookie(token, ttl * 60, server.isSecure(request)),
     );
-    void server.stateManager?.saveNow().catch(() => undefined);
+    await server.stateManager?.saveNow().catch(() => undefined);
     writeAdminJSON(
       response,
       200,
@@ -204,7 +204,7 @@ export async function handleLogin(
     "Set-Cookie",
     server.sessionCookie(token, ttl * 60, server.isSecure(request)),
   );
-  void server.stateManager?.saveNow().catch(() => undefined);
+  await server.stateManager?.saveNow().catch(() => undefined);
   writeAdminJSON(
     response,
     200,
@@ -213,11 +213,11 @@ export async function handleLogin(
   );
 }
 
-export function handleSession(
+export async function handleSession(
   server: WebUIServer,
   request: IncomingMessage,
   response: ServerResponse,
-): void {
+): Promise<void> {
   const session = server.validSession(request);
   const config = server.currentConfig();
   const hasPassword = Boolean(config.webui.password || config.webui.password_hash);
@@ -233,6 +233,18 @@ export function handleSession(
       false,
     );
     return;
+  }
+  const ttl = config.webui.session_ttl_minutes || DEFAULT_SESSION_TTL_MINUTES;
+  const remainingMs = session.expires - Date.now();
+  const hasCookie = Boolean(request.headers.cookie?.includes(`${SESSION_COOKIE}=`));
+  if (hasCookie && remainingMs < (ttl * 60_000) / 2) {
+    const token = server.tokenFrom(request);
+    server.sessions.renew(token, ttl);
+    await server.stateManager?.saveNow().catch(() => undefined);
+    response.setHeader(
+      "Set-Cookie",
+      server.sessionCookie(token, ttl * 60, server.isSecure(request)),
+    );
   }
   writeAdminJSON(
     response,
@@ -251,14 +263,14 @@ export function handleSession(
   );
 }
 
-export function handleLogout(
+export async function handleLogout(
   server: WebUIServer,
   request: IncomingMessage,
   response: ServerResponse,
-): void {
+): Promise<void> {
   const token = server.tokenFrom(request);
   server.sessions.drop(token);
-  void server.stateManager?.saveNow().catch(() => undefined);
+  await server.stateManager?.saveNow().catch(() => undefined);
   response.setHeader("Set-Cookie", server.clearCookie(server.isSecure(request)));
   writeAdminJSON(response, 200, { ok: true });
 }

@@ -20,3 +20,9 @@ OPENCODE_GO_KEYS = ""
 UPSTREAM_ZEN = "https://opencode.ai/zen"
 UPSTREAM_GO = "https://opencode.ai/zen/go"
 UPSTREAM_ANONYMOUS = "https://opencode.ai/inference"
+
+# Optional KV namespace for global cross-edge/cross-device persistence of
+# dashboard metrics and logs. Create with: wrangler kv namespace create STATE_KV
+# [[kv_namespaces]]
+# binding = "STATE_KV"
+# id = "YOUR_KV_NAMESPACE_ID"

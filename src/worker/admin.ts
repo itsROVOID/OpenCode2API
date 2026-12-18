@@ -5,18 +5,10 @@ import {
   SESSION_COOKIE, CRED_COOKIE, SESSION_TTL_MS, SESSION_MAX_AGE_SECONDS,
   sessions, randomToken, constantTimeStringEquals, parseCookies, getValidSession,
   getExpectedPass, getExpectedUser, getDynamicPasswordHash, setDynamicCredentials,
+  getDynamicPassSalt, setDynamicPassSalt,
   isPasswordConfigured, createSignedCredentialToken, hmacSha256, getSessionSecret,
-  createSignedSessionToken, type AdminSession,
+  createSignedSessionToken, isSecureRequest, buildCookie, type AdminSession,
 } from "./session.js";
-
-let workerStartTime = 0;
-
-export function getWorkerStartTime(): number {
-  if (workerStartTime <= 0 || workerStartTime < 1600000000000) {
-    workerStartTime = Date.now();
-  }
-  return workerStartTime;
-}
 
 let workerMetrics: Metrics | null = null;
 
@@ -25,6 +17,10 @@ export function getWorkerMetrics(): Metrics {
     workerMetrics = new Metrics();
   }
   return workerMetrics;
+}
+
+export function getWorkerStartTime(): number {
+  return getWorkerMetrics().started;
 }
 
 export { SESSION_COOKIE, parseCookies, getValidSession, type AdminSession };
@@ -45,9 +41,9 @@ export async function handleAdminSetup(
   env: Record<string, string | undefined>,
   corsHeaders: Record<string, string>,
 ): Promise<Response> {
-  if (Boolean(env?.ADMIN_PASSWORD || env?.WEBUI_PASSWORD)) {
+  if (isPasswordConfigured(env, request)) {
     return jsonResp(
-      { error: { message: "Admin password already set in environment variables" } },
+      { error: { message: "Admin credentials already configured" } },
       400,
       corsHeaders,
     );
@@ -64,11 +60,13 @@ export async function handleAdminSetup(
     return jsonResp({ error: { message: "Password is required" } }, 400, corsHeaders);
   }
 
-  const baseSecret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
-  const passHash = hmacSha256(baseSecret, password);
-  setDynamicCredentials(username, password, passHash);
-
-  const credToken = createSignedCredentialToken(username, passHash, baseSecret);
+  const baseSecret = env?.SESSION_SECRET ?? "";
+  const passSalt = baseSecret || randomToken(16);
+  setDynamicPassSalt(baseSecret ? undefined : passSalt);
+  const passHash = hmacSha256(passSalt, password);
+  const credVer = randomToken(8);
+  setDynamicCredentials(username, password, passHash, credVer);
+  sessions.clear();
 
   const expires = Date.now() + SESSION_TTL_MS;
   const csrf = randomToken(16);
@@ -76,15 +74,19 @@ export async function handleAdminSetup(
   const token = createSignedSessionToken(username, csrf, expires, secret);
   sessions.set(token, { username, csrf, expires });
 
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
   headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure),
   );
-  headers.append(
-    "Set-Cookie",
-    `${CRED_COOKIE}=${credToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`,
-  );
+  if (baseSecret) {
+    const credToken = createSignedCredentialToken(username, passHash, baseSecret, credVer);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536000, secure),
+    );
+  }
   headers.set("Content-Type", "application/json");
   return new Response(
     JSON.stringify({ success: true, username, csrf_token: csrf }) + "\n",
@@ -117,7 +119,7 @@ export async function handleAdminLogin(
 
   let authOk = false;
   if (dynHash) {
-    const baseSecret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
+    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || "";
     const hash = hmacSha256(baseSecret, password);
     authOk = constantTimeStringEquals(username, expectedUser) && constantTimeStringEquals(hash, dynHash);
   } else if (expectedPass) {
@@ -142,11 +144,19 @@ export async function handleAdminLogin(
     expires,
   });
 
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
-  headers.set(
+  headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure),
   );
+  if (dynHash && env?.SESSION_SECRET && !env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD) {
+    const credToken = createSignedCredentialToken(expectedUser, dynHash, env.SESSION_SECRET);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536000, secure),
+    );
+  }
   headers.set("Content-Type", "application/json");
   return new Response(
     JSON.stringify({ success: true, username, csrf_token: csrf }) + "\n",
@@ -172,16 +182,41 @@ export function handleAdminSession(
       corsHeaders,
     );
   }
-  return jsonResp(
-    {
+  // Sliding session renewal when less than half the TTL remains (cookie auth only).
+  const remainingMs = session.expires - Date.now();
+  const headers = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+  let effectiveExpires = session.expires;
+  let effectiveCsrf = session.csrf;
+  const hasCookieAuth = Boolean(parseCookies(request.headers.get("cookie"))[SESSION_COOKIE]);
+  if (hasCookieAuth && remainingMs < SESSION_TTL_MS / 2) {
+    effectiveExpires = Date.now() + SESSION_TTL_MS;
+    effectiveCsrf = randomToken(16);
+    const secret = getSessionSecret(env);
+    const renewedToken = createSignedSessionToken(
+      session.username,
+      effectiveCsrf,
+      effectiveExpires,
+      secret,
+    );
+    sessions.set(renewedToken, {
+      username: session.username,
+      csrf: effectiveCsrf,
+      expires: effectiveExpires,
+    });
+    headers.set(
+      "Set-Cookie",
+      buildCookie(SESSION_COOKIE, renewedToken, SESSION_MAX_AGE_SECONDS, isSecureRequest(request)),
+    );
+  }
+  return new Response(
+    JSON.stringify({
       authenticated: true,
       username: session.username,
-      csrf_token: session.csrf,
+      csrf_token: effectiveCsrf,
       needs_setup: false,
-      ttl: Math.max(0, Math.floor((session.expires - Date.now()) / 1000)),
-    },
-    200,
-    corsHeaders,
+      ttl: Math.max(0, Math.floor((effectiveExpires - Date.now()) / 1000)),
+    }) + "\n",
+    { status: 200, headers },
   );
 }
 
@@ -195,7 +230,7 @@ export function handleAdminLogout(
     sessions.delete(token);
   }
   const headers = new Headers(corsHeaders);
-  headers.set("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Max-Age=0`);
+  headers.set("Set-Cookie", buildCookie(SESSION_COOKIE, "", 0, isSecureRequest(request)));
   headers.set("Content-Type", "application/json");
   return new Response(JSON.stringify({ success: true }) + "\n", {
     status: 200,

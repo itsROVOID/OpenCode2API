@@ -27,7 +27,16 @@ export class LogBroker {
   private next = 0;
 
   private readonly subscribers = new Map<number, Subscriber>();
+  private readonly changeListeners = new Set<() => void>();
   private nextSubscriber = 0;
+
+  // onChange registers a listener invoked whenever a log event is published.
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
 
   constructor(private capacity: number) {
     this.capacity = clampCapacity(capacity);
@@ -55,6 +64,9 @@ export class LogBroker {
     }
     for (const subscriber of [...this.subscribers.values()]) {
       subscriber(published);
+    }
+    for (const listener of this.changeListeners) {
+      listener();
     }
   }
 

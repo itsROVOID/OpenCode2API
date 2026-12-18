@@ -1,10 +1,26 @@
-import { sha256 } from "../protocol/sha256.js";
+import {
+  buildCookie,
+  constantTimeStringEquals,
+  hmacSha256,
+  isSecureRequest,
+  parseCookies,
+  randomToken,
+  signPayload,
+  verifyPayload,
+} from "./session-crypto.js";
+
+export {
+  buildCookie,
+  constantTimeStringEquals,
+  hmacSha256,
+  isSecureRequest,
+  parseCookies,
+  randomToken,
+};
 
 export const SESSION_COOKIE = "opencode_admin_session";
 export const CRED_COOKIE = "opencode_admin_cred";
-// 8 hours in milliseconds
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
-// 8 hours in seconds
 export const SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
 
 export interface AdminSession {
@@ -18,6 +34,9 @@ export const sessions = new Map<string, AdminSession>();
 let dynamicUsername: string | undefined;
 let dynamicPassword: string | undefined;
 let dynamicPasswordHash: string | undefined;
+let dynamicCredVersion = "v1";
+let dynamicSecret: string | undefined;
+let dynamicPassSalt: string | undefined;
 
 export function getExpectedUser(env?: Record<string, string | undefined>): string {
   return dynamicUsername ?? env?.ADMIN_USERNAME ?? "admin";
@@ -31,19 +50,40 @@ export function getDynamicPasswordHash(): string | undefined {
   return dynamicPasswordHash;
 }
 
+export function getDynamicCredVersion(): string {
+  return dynamicCredVersion;
+}
+
+export function getDynamicPassSalt(): string | undefined {
+  return dynamicPassSalt;
+}
+
+export function setDynamicPassSalt(salt?: string): void {
+  dynamicPassSalt = salt && salt !== "" ? salt : undefined;
+}
+
 export function setDynamicCredentials(
   username?: string,
   password?: string,
   passHash?: string,
+  credVersion?: string,
 ): void {
-  if (username !== undefined && username.trim() !== "") {
-    dynamicUsername = username.trim();
+  if (username !== undefined) {
+    dynamicUsername = username.trim() !== "" ? username.trim() : undefined;
   }
-  if (password !== undefined && password !== "") {
-    dynamicPassword = password;
+  if (password !== undefined) {
+    dynamicPassword = password !== "" ? password : undefined;
   }
-  if (passHash !== undefined && passHash !== "") {
-    dynamicPasswordHash = passHash;
+  if (passHash !== undefined) {
+    dynamicPasswordHash = passHash !== "" ? passHash : undefined;
+  }
+  if (credVersion !== undefined && credVersion !== "") {
+    dynamicCredVersion = credVersion;
+  }
+  if (!dynamicUsername && !dynamicPassword && !dynamicPasswordHash) {
+    dynamicSecret = undefined;
+    dynamicPassSalt = undefined;
+    dynamicCredVersion = "v1";
   }
 }
 
@@ -58,44 +98,17 @@ export function isPasswordConfigured(
 }
 
 export function getSessionSecret(env?: Record<string, string | undefined>): string {
-  const pass = getExpectedPass(env);
-  const user = getExpectedUser(env);
+  const envPass = env?.ADMIN_PASSWORD ?? env?.WEBUI_PASSWORD ?? "";
+  const envSecret = env?.SESSION_SECRET ?? "";
   const hash = dynamicPasswordHash ?? "";
-  return `${user}:${pass}:${hash}:${env?.SESSION_SECRET ?? ""}`;
-}
-
-export function hmacSha256(keyStr: string, message: string): string {
-  const enc = new TextEncoder();
-  const key = enc.encode(keyStr);
-  const msg = enc.encode(message);
-  const blockSize = 64;
-  const k = new Uint8Array(blockSize);
-  if (key.length > blockSize) {
-    k.set(sha256(key));
-  } else {
-    k.set(key);
+  if (!envPass && !envSecret && !hash) {
+    return "";
   }
-  const oKeyPad = new Uint8Array(blockSize);
-  const iKeyPad = new Uint8Array(blockSize);
-  for (let i = 0; i < blockSize; i++) {
-    oKeyPad[i] = (k[i] ?? 0) ^ 0x5c;
-    iKeyPad[i] = (k[i] ?? 0) ^ 0x36;
+  const user = getExpectedUser(env);
+  if (!envSecret && !envPass && !dynamicSecret) {
+    dynamicSecret = randomToken(16);
   }
-  const inner = new Uint8Array(blockSize + msg.length);
-  inner.set(iKeyPad);
-  inner.set(msg, blockSize);
-  const innerHash = sha256(inner);
-
-  const outer = new Uint8Array(blockSize + innerHash.length);
-  outer.set(oKeyPad);
-  outer.set(innerHash, blockSize);
-  const outerHash = sha256(outer);
-
-  let hex = "";
-  for (const b of outerHash) {
-    hex += b.toString(16).padStart(2, "0");
-  }
-  return hex;
+  return `${user}:${envPass}:${hash}:${dynamicCredVersion}:${envSecret || dynamicSecret || ""}`;
 }
 
 export function createSignedSessionToken(
@@ -104,133 +117,63 @@ export function createSignedSessionToken(
   expires: number,
   secret: string,
 ): string {
-  const payloadStr = JSON.stringify({ u: username, c: csrf, e: expires });
-  const bytes = new TextEncoder().encode(payloadStr);
-  let dataHex = "";
-  for (const b of bytes) {
-    dataHex += b.toString(16).padStart(2, "0");
-  }
-  const sig = hmacSha256(secret, dataHex);
-  return `${dataHex}.${sig}`;
+  return signPayload({ u: username, c: csrf, e: expires }, secret);
 }
 
 export function parseSignedToken(token: string, secret: string): AdminSession | undefined {
-  const dot = token.indexOf(".");
-  if (dot === -1) return undefined;
-  const dataHex = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
-  if (!dataHex || !sig) return undefined;
-  const expectedSig = hmacSha256(secret, dataHex);
-  if (!constantTimeStringEquals(sig, expectedSig)) return undefined;
-  try {
-    const bytes = new Uint8Array(dataHex.length / 2);
-    for (let i = 0; i < dataHex.length; i += 2) {
-      bytes[i / 2] = parseInt(dataHex.slice(i, i + 2), 16);
-    }
-    const jsonStr = new TextDecoder().decode(bytes);
-    const parsed = JSON.parse(jsonStr) as { u?: string; c?: string; e?: number };
-    if (typeof parsed.u !== "string" || typeof parsed.c !== "string" || typeof parsed.e !== "number") {
-      return undefined;
-    }
-    if (Date.now() > parsed.e) {
-      return undefined;
-    }
-    return {
-      username: parsed.u,
-      csrf: parsed.c,
-      expires: parsed.e,
-    };
-  } catch {
+  const parsed = verifyPayload(token, secret);
+  if (!parsed) return undefined;
+  const u = parsed["u"];
+  const c = parsed["c"];
+  const e = parsed["e"];
+  if (typeof u !== "string" || typeof c !== "string" || typeof e !== "number") {
     return undefined;
   }
-}
-
-export function randomToken(len = 24): string {
-  const bytes = new Uint8Array(len);
-  crypto.getRandomValues(bytes);
-  let hex = "";
-  for (const b of bytes) {
-    hex += b.toString(16).padStart(2, "0");
+  if (Date.now() > e) {
+    return undefined;
   }
-  return hex;
-}
-
-export function constantTimeStringEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-export function parseCookies(cookieHeader: string | null): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  if (!cookieHeader) {
-    return cookies;
-  }
-  for (const part of cookieHeader.split(";")) {
-    const [rawKey = "", rawVal = ""] = part.trim().split("=");
-    if (rawKey) {
-      cookies[rawKey.trim()] = decodeURIComponent(rawVal.trim());
-    }
-  }
-  return cookies;
+  return { username: u, csrf: c, expires: e };
 }
 
 export function createSignedCredentialToken(
   username: string,
   passHash: string,
   secret: string,
+  version = "v1",
 ): string {
-  const payloadStr = JSON.stringify({ u: username, p: passHash });
-  const bytes = new TextEncoder().encode(payloadStr);
-  let dataHex = "";
-  for (const b of bytes) dataHex += b.toString(16).padStart(2, "0");
-  const sig = hmacSha256(secret, dataHex);
-  return `${dataHex}.${sig}`;
+  return signPayload({ u: username, p: passHash, v: version }, secret);
 }
 
 export function parseSignedCredentialToken(
   token: string,
   secret: string,
-): { username: string; passHash: string } | undefined {
-  const dot = token.indexOf(".");
-  if (dot === -1) return undefined;
-  const dataHex = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
-  if (!dataHex || !sig) return undefined;
-  const expectedSig = hmacSha256(secret, dataHex);
-  if (!constantTimeStringEquals(sig, expectedSig)) return undefined;
-  try {
-    const bytes = new Uint8Array(dataHex.length / 2);
-    for (let i = 0; i < dataHex.length; i += 2) {
-      bytes[i / 2] = parseInt(dataHex.slice(i, i + 2), 16);
-    }
-    const jsonStr = new TextDecoder().decode(bytes);
-    const parsed = JSON.parse(jsonStr) as { u?: string; p?: string };
-    if (typeof parsed.u === "string" && typeof parsed.p === "string") {
-      return { username: parsed.u, passHash: parsed.p };
-    }
-  } catch {}
+): { username: string; passHash: string; version: string } | undefined {
+  const parsed = verifyPayload(token, secret);
+  if (!parsed) return undefined;
+  const u = parsed["u"];
+  const p = parsed["p"];
+  const v = parsed["v"];
+  if (typeof u === "string" && typeof p === "string") {
+    return { username: u, passHash: p, version: typeof v === "string" && v ? v : "v1" };
+  }
   return undefined;
 }
 
 export function getSavedCredFromRequest(
   request: Request,
   env?: Record<string, string | undefined>,
-): { username: string; passHash: string } | undefined {
+): { username: string; passHash: string; version: string } | undefined {
+  const secret = env?.SESSION_SECRET;
+  if (!secret) return undefined;
   const cookieHeader = request.headers.get("cookie");
   const cookies = parseCookies(cookieHeader);
   const credToken = cookies[CRED_COOKIE];
   if (!credToken) return undefined;
-  const secret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
   const cred = parseSignedCredentialToken(credToken, secret);
   if (cred) {
     if (!dynamicUsername) dynamicUsername = cred.username;
     if (!dynamicPasswordHash) dynamicPasswordHash = cred.passHash;
+    if (dynamicCredVersion === "v1" && cred.version) dynamicCredVersion = cred.version;
     return cred;
   }
   return undefined;
@@ -240,7 +183,7 @@ export function getValidSession(
   request: Request,
   env?: Record<string, string | undefined>,
 ): AdminSession | undefined {
-  if (!dynamicPassword && !dynamicPasswordHash) {
+  if (!env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD && !dynamicPassword && !dynamicPasswordHash) {
     getSavedCredFromRequest(request, env);
   }
   const cookieHeader = request.headers.get("cookie");
@@ -253,7 +196,6 @@ export function getValidSession(
     return undefined;
   }
 
-  // 1. Check in-memory session store
   const cached = sessions.get(token);
   if (cached) {
     if (Date.now() > cached.expires) {
@@ -263,11 +205,9 @@ export function getValidSession(
     return cached;
   }
 
-  // 2. Validate stateless cryptographically signed token (survives isolate cold-starts)
   const secret = getSessionSecret(env);
   const parsed = parseSignedToken(token, secret);
   if (parsed) {
-    // Cache into in-memory store for fast sub-millisecond retrieval on this isolate
     sessions.set(token, parsed);
     return parsed;
   }

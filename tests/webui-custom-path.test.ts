@@ -158,7 +158,19 @@ describe("Cloudflare Worker Custom Path API & Discovery", () => {
   });
 
   it("serves admin API on /ad1w1a6f1wt94hr5eu/api/config", async () => {
-    const req = new Request("https://oc.alicarryme.kdns.fr/ad1w1a6f1wt94hr5eu/api/config");
+    const loginRes = await worker.fetch(
+      new Request("https://oc.alicarryme.kdns.fr/ad1w1a6f1wt94hr5eu/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "adminpassword123" }),
+      }),
+      workerEnv,
+    );
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.get("Set-Cookie") ?? "";
+    const req = new Request("https://oc.alicarryme.kdns.fr/ad1w1a6f1wt94hr5eu/api/config", {
+      headers: { Cookie: cookie },
+    });
     const res = await worker.fetch(req, workerEnv);
     assert.equal(res.status, 200);
     const body = await res.json() as { runtime?: string };

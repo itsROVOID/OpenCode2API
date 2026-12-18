@@ -13,10 +13,22 @@ test("Worker Telemetry & Defect Regression Tests", async (t) => {
   };
 
   await t.test("Worker uptime handles top-level 0 timestamp (isolate snapshotting)", async () => {
+    const loginRes = await worker.fetch(
+      new Request("https://worker.test/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "secret-password" }),
+      }),
+      env,
+    );
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.get("Set-Cookie") ?? "";
     // When isolate snapshots with Date.now() === 0, worker must lazily initialize start time.
     // Fetch /api/monitor and verify uptime is less than 3600s, never ~56 years (1.7e9 seconds).
     const monitorRes = await worker.fetch(
-      new Request("https://worker.test/api/monitor"),
+      new Request("https://worker.test/api/monitor", {
+        headers: { Cookie: cookie },
+      }),
       env,
     );
     assert.equal(monitorRes.status, 200);
@@ -71,8 +83,19 @@ test("Worker Telemetry & Defect Regression Tests", async (t) => {
       assert.equal(chatRes.status, 200);
 
       // 2. Verify /api/monitor reflects the request
+      const loginRes = await worker.fetch(
+        new Request("https://worker.test/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "admin", password: "secret-password" }),
+        }),
+        env,
+      );
+      const cookie = loginRes.headers.get("Set-Cookie") ?? "";
       const monitorRes = await worker.fetch(
-        new Request("https://worker.test/api/monitor"),
+        new Request("https://worker.test/api/monitor", {
+          headers: { Cookie: cookie },
+        }),
         env,
       );
       const monitorData = (await monitorRes.json()) as {
@@ -100,7 +123,9 @@ test("Worker Telemetry & Defect Regression Tests", async (t) => {
 
       // 3. Verify /api/logs has recorded the request log
       const logsRes = await worker.fetch(
-        new Request("https://worker.test/api/logs"),
+        new Request("https://worker.test/api/logs", {
+          headers: { Cookie: cookie },
+        }),
         env,
       );
       const logsData = (await logsRes.json()) as {

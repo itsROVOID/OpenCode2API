@@ -28,11 +28,14 @@ export class ServerStateManager {
   private readonly components: ManagedComponents;
   private timer: NodeJS.Timeout | undefined;
   private dirty = false;
-  private saving = false;
+  private savingPromise: Promise<void> | undefined;
 
   constructor(path: string, components: ManagedComponents = {}) {
     this.path = path;
     this.components = components;
+    this.components.metrics?.onChange(() => this.markDirty());
+    this.components.logs?.onChange(() => this.markDirty());
+    this.components.sessions?.onChange(() => this.markDirty());
   }
 
   // load reads the state file if it exists and hydrates the components.
@@ -61,12 +64,24 @@ export class ServerStateManager {
 
   // saveNow exports all state and atomically writes it to disk.
   async saveNow(): Promise<void> {
-    if (this.saving) {
+    if (this.savingPromise !== undefined) {
       this.dirty = true;
-      return;
+      await this.savingPromise;
+      if (!this.dirty) {
+        return;
+      }
     }
-    this.saving = true;
+    this.savingPromise = this.flushLoop();
     try {
+      await this.savingPromise;
+    } finally {
+      this.savingPromise = undefined;
+    }
+  }
+
+  private async flushLoop(): Promise<void> {
+    do {
+      this.dirty = false;
       const state: PersistedServerState = {
         version: 1,
         saved_at: new Date().toISOString(),
@@ -91,12 +106,9 @@ export class ServerStateManager {
       } catch {
         // No previous state to backup.
       }
-      await writeFile(tempPath, serialized, "utf8");
+      await writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
       await rename(tempPath, this.path);
-      this.dirty = false;
-    } finally {
-      this.saving = false;
-    }
+    } while (this.dirty);
   }
 
   // markDirty marks that state has changed and needs saving.

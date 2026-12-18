@@ -17,7 +17,6 @@ export function handleAdminQuota(
   const accounts = goKeys.map((key, index) => ({
     id: fingerprintSecret(key),
     name: `Go Account ${index + 1}`,
-    key,
     display: maskSecret(key),
     status: "active",
     windows: {},

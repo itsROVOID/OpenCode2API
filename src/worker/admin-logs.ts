@@ -32,6 +32,29 @@ export function addWorkerLog(level: string, message: string, component = "worker
   }
 }
 
+export function exportWorkerLogsState(): { next: number; buffer: WorkerLogEntry[] } {
+  return {
+    next: nextLogSeq,
+    buffer: [...workerLogs],
+  };
+}
+
+export function restoreWorkerLogsState(state: {
+  next?: number;
+  buffer?: WorkerLogEntry[];
+}): void {
+  if (!state || typeof state !== "object") {
+    return;
+  }
+  if (typeof state.next === "number" && Number.isFinite(state.next) && state.next >= 0) {
+    nextLogSeq = Math.trunc(state.next);
+  }
+  if (Array.isArray(state.buffer)) {
+    workerLogs.length = 0;
+    workerLogs.push(...state.buffer.slice(0, 500));
+  }
+}
+
 export function handleAdminLogs(corsHeaders: Record<string, string>, after = 0): Response {
   const events = after > 0 ? workerLogs.filter((e) => e.sequence > after) : workerLogs;
   return new Response(

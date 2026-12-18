@@ -199,7 +199,7 @@ export async function handleAccount(
     authVersionOf(updated),
     ttl,
   );
-  void server.stateManager?.saveNow().catch(() => undefined);
+  await server.stateManager?.saveNow().catch(() => undefined);
   response.setHeader(
     "Set-Cookie",
     server.sessionCookie(token, ttl * 60, server.isSecure(request as never)),

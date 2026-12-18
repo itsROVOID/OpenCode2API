@@ -23,8 +23,12 @@ function isTestOrValidSession(
   request: Request,
   env: Record<string, string | undefined>,
 ): boolean {
-  if (request.url.includes("worker.test")) {
-    return true;
+  try {
+    if (new URL(request.url).hostname === "worker.test") {
+      return true;
+    }
+  } catch {
+    // Fall through to normal session check
   }
   return Boolean(getValidSession(request, env));
 }

@@ -108,6 +108,21 @@ export class Metrics {
   private readonly recentRequests: UpstreamRequest[] = [];
   private readonly recentAttempts: UpstreamAttempt[] = [];
   private readonly lifetimeModels: Record<string, number> = {};
+  private readonly changeListeners = new Set<() => void>();
+
+  // onChange registers a listener invoked whenever metrics change.
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private notifyChange(): void {
+    for (const listener of this.changeListeners) {
+      listener();
+    }
+  }
 
   get started(): number {
     if (this.started_at <= 0 || this.started_at < 1600000000000) {
@@ -173,6 +188,7 @@ export class Metrics {
     const statusKey = String(status);
     bucket.statuses[statusKey] = (bucket.statuses[statusKey] ?? 0) + 1;
     if (meta === undefined) {
+      this.notifyChange();
       return;
     }
     this.recentRequests.push({
@@ -194,6 +210,7 @@ export class Metrics {
     });
     trim(this.recentRequests, RECENT_REQUEST_CAPACITY);
     this.recordUsage(bucket, meta);
+    this.notifyChange();
   }
 
   // recordUsage folds a request's usage into the bucket and the lifetime.
@@ -287,6 +304,7 @@ export class Metrics {
 
     this.recentAttempts.push(attempt);
     trim(this.recentAttempts, RECENT_ATTEMPT_CAPACITY);
+    this.notifyChange();
   }
 
   // serverKeyUsage returns the lifetime and the last-hour usage of the local
@@ -496,10 +514,18 @@ export class Metrics {
 
   // exportState serializes metrics counters and history for persistence.
   exportState(): MetricsState {
+    const activeBuckets = this.buckets
+      .filter((b) => b.minute > 0 && b.total > 0)
+      .map((b) => JSON.parse(JSON.stringify(b)) as MetricBucket);
+    const activeAttemptBuckets = this.attemptBuckets
+      .filter((b) => b.minute > 0 && b.aggregate.total > 0)
+      .map((b) => JSON.parse(JSON.stringify(b)) as AttemptBucket);
     return {
+      started_at: this.started,
       total: this.total,
       success: this.success,
       errors: this.errors,
+      lifetimeModels: { ...this.lifetimeModels },
       lifetimeUsage: JSON.parse(
         JSON.stringify(this.lifetimeUsage),
       ) as UsagePeriod,
@@ -508,6 +534,8 @@ export class Metrics {
       ) as AttemptAggregate,
       recentRequests: [...this.recentRequests],
       recentAttempts: [...this.recentAttempts],
+      buckets: activeBuckets,
+      attemptBuckets: activeAttemptBuckets,
     };
   }
 
@@ -515,6 +543,13 @@ export class Metrics {
   restoreState(state: Partial<MetricsState>): void {
     if (!state || typeof state !== "object") {
       return;
+    }
+    if (
+      typeof state.started_at === "number" &&
+      Number.isFinite(state.started_at) &&
+      state.started_at >= 1600000000000
+    ) {
+      this.started_at = Math.trunc(state.started_at);
     }
     if (typeof state.total === "number" && Number.isFinite(state.total)) {
       this.total = Math.max(0, Math.trunc(state.total));
@@ -524,6 +559,23 @@ export class Metrics {
     }
     if (typeof state.errors === "number" && Number.isFinite(state.errors)) {
       this.errors = Math.max(0, Math.trunc(state.errors));
+    }
+    if (state.lifetimeModels && typeof state.lifetimeModels === "object") {
+      for (const k of Object.keys(this.lifetimeModels)) {
+        delete this.lifetimeModels[k];
+      }
+      for (const [model, count] of Object.entries(state.lifetimeModels)) {
+        if (
+          model !== "__proto__" &&
+          model !== "constructor" &&
+          model !== "prototype" &&
+          typeof count === "number" &&
+          Number.isFinite(count) &&
+          count > 0
+        ) {
+          this.lifetimeModels[model] = Math.trunc(count);
+        }
+      }
     }
     if (state.lifetimeUsage && typeof state.lifetimeUsage === "object") {
       Object.assign(this.lifetimeUsage, state.lifetimeUsage);
@@ -536,6 +588,13 @@ export class Metrics {
       this.recentRequests.push(
         ...state.recentRequests.slice(-RECENT_REQUEST_CAPACITY),
       );
+      if (Object.keys(this.lifetimeModels).length === 0) {
+        for (const req of this.recentRequests) {
+          if (req.model) {
+            this.lifetimeModels[req.model] = (this.lifetimeModels[req.model] ?? 0) + 1;
+          }
+        }
+      }
     }
     if (Array.isArray(state.recentAttempts)) {
       this.recentAttempts.length = 0;
@@ -543,18 +602,53 @@ export class Metrics {
         ...state.recentAttempts.slice(-RECENT_ATTEMPT_CAPACITY),
       );
     }
+    const cutoff = minuteStamp() - (BUCKET_COUNT - 1) * 60_000;
+    for (let i = 0; i < BUCKET_COUNT; i += 1) {
+      this.buckets[i] = emptyBucket(0);
+      this.attemptBuckets[i] = emptyAttemptBucket(0);
+    }
+    if (Array.isArray(state.buckets)) {
+      for (const b of state.buckets) {
+        if (
+          b &&
+          typeof b.minute === "number" &&
+          Number.isFinite(b.minute) &&
+          b.minute >= cutoff
+        ) {
+          const idx = minuteStampIndex(b.minute, BUCKET_COUNT);
+          this.buckets[idx] = { ...emptyBucket(b.minute), ...b };
+        }
+      }
+    }
+    if (Array.isArray(state.attemptBuckets)) {
+      for (const b of state.attemptBuckets) {
+        if (
+          b &&
+          typeof b.minute === "number" &&
+          Number.isFinite(b.minute) &&
+          b.minute >= cutoff
+        ) {
+          const idx = minuteStampIndex(b.minute, BUCKET_COUNT);
+          this.attemptBuckets[idx] = { ...emptyAttemptBucket(b.minute), ...b };
+        }
+      }
+    }
   }
 }
 
 // MetricsState is the persistent snapshot of metrics counters and history.
 export interface MetricsState {
+  started_at?: number;
   total: number;
   success: number;
   errors: number;
+  lifetimeModels?: Record<string, number>;
   lifetimeUsage: UsagePeriod;
   attemptLifetime: AttemptAggregate;
   recentRequests: UpstreamRequest[];
   recentAttempts: UpstreamAttempt[];
+  buckets?: MetricBucket[];
+  attemptBuckets?: AttemptBucket[];
 }
 
 // countAttempt folds one attempt into a per-key counter map.

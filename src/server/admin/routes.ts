@@ -49,11 +49,7 @@ export async function handleAdminRequest(
     return;
   }
   if (path === "/api/auth/session" && method === "GET") {
-    handleSession(server, request, response);
-    return;
-  }
-  if (path === "/api/auth/logout" && method === "POST") {
-    handleLogout(server, request, response);
+    await handleSession(server, request, response);
     return;
   }
   const session = server.validSession(request);
@@ -74,6 +70,10 @@ export async function handleAdminRequest(
         return;
       }
     }
+  }
+  if (path === "/api/auth/logout" && method === "POST") {
+    await handleLogout(server, request, response);
+    return;
   }
   if (path === "/api/config" && method === "GET") {
     writeAdminJSON(response, 200, configView(server.currentConfig()), true);

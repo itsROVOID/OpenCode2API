@@ -15150,6 +15150,19 @@ var Metrics = class {
   recentRequests = [];
   recentAttempts = [];
   lifetimeModels = {};
+  changeListeners = /* @__PURE__ */ new Set();
+  // onChange registers a listener invoked whenever metrics change.
+  onChange(listener) {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+  notifyChange() {
+    for (const listener of this.changeListeners) {
+      listener();
+    }
+  }
   get started() {
     if (this.started_at <= 0 || this.started_at < 16e11) {
       this.started_at = Date.now();
@@ -15203,6 +15216,7 @@ var Metrics = class {
     const statusKey = String(status);
     bucket.statuses[statusKey] = (bucket.statuses[statusKey] ?? 0) + 1;
     if (meta === void 0) {
+      this.notifyChange();
       return;
     }
     this.recentRequests.push({
@@ -15224,6 +15238,7 @@ var Metrics = class {
     });
     trim(this.recentRequests, RECENT_REQUEST_CAPACITY);
     this.recordUsage(bucket, meta);
+    this.notifyChange();
   }
   // recordUsage folds a request's usage into the bucket and the lifetime.
   recordUsage(bucket, meta) {
@@ -15305,6 +15320,7 @@ var Metrics = class {
     this.attemptLifetime.success_rate = this.attemptLifetime.total > 0 ? this.attemptLifetime.success / this.attemptLifetime.total : 0;
     this.recentAttempts.push(attempt);
     trim(this.recentAttempts, RECENT_ATTEMPT_CAPACITY);
+    this.notifyChange();
   }
   // serverKeyUsage returns the lifetime and the last-hour usage of the local
   // server keys.
@@ -15488,10 +15504,14 @@ var Metrics = class {
   }
   // exportState serializes metrics counters and history for persistence.
   exportState() {
+    const activeBuckets = this.buckets.filter((b) => b.minute > 0 && b.total > 0).map((b) => JSON.parse(JSON.stringify(b)));
+    const activeAttemptBuckets = this.attemptBuckets.filter((b) => b.minute > 0 && b.aggregate.total > 0).map((b) => JSON.parse(JSON.stringify(b)));
     return {
+      started_at: this.started,
       total: this.total,
       success: this.success,
       errors: this.errors,
+      lifetimeModels: { ...this.lifetimeModels },
       lifetimeUsage: JSON.parse(
         JSON.stringify(this.lifetimeUsage)
       ),
@@ -15499,13 +15519,18 @@ var Metrics = class {
         JSON.stringify(this.attemptLifetime)
       ),
       recentRequests: [...this.recentRequests],
-      recentAttempts: [...this.recentAttempts]
+      recentAttempts: [...this.recentAttempts],
+      buckets: activeBuckets,
+      attemptBuckets: activeAttemptBuckets
     };
   }
   // restoreState rehydrates metrics counters and history.
   restoreState(state) {
     if (!state || typeof state !== "object") {
       return;
+    }
+    if (typeof state.started_at === "number" && Number.isFinite(state.started_at) && state.started_at >= 16e11) {
+      this.started_at = Math.trunc(state.started_at);
     }
     if (typeof state.total === "number" && Number.isFinite(state.total)) {
       this.total = Math.max(0, Math.trunc(state.total));
@@ -15515,6 +15540,16 @@ var Metrics = class {
     }
     if (typeof state.errors === "number" && Number.isFinite(state.errors)) {
       this.errors = Math.max(0, Math.trunc(state.errors));
+    }
+    if (state.lifetimeModels && typeof state.lifetimeModels === "object") {
+      for (const k of Object.keys(this.lifetimeModels)) {
+        delete this.lifetimeModels[k];
+      }
+      for (const [model, count] of Object.entries(state.lifetimeModels)) {
+        if (model !== "__proto__" && model !== "constructor" && model !== "prototype" && typeof count === "number" && Number.isFinite(count) && count > 0) {
+          this.lifetimeModels[model] = Math.trunc(count);
+        }
+      }
     }
     if (state.lifetimeUsage && typeof state.lifetimeUsage === "object") {
       Object.assign(this.lifetimeUsage, state.lifetimeUsage);
@@ -15527,12 +15562,40 @@ var Metrics = class {
       this.recentRequests.push(
         ...state.recentRequests.slice(-RECENT_REQUEST_CAPACITY)
       );
+      if (Object.keys(this.lifetimeModels).length === 0) {
+        for (const req of this.recentRequests) {
+          if (req.model) {
+            this.lifetimeModels[req.model] = (this.lifetimeModels[req.model] ?? 0) + 1;
+          }
+        }
+      }
     }
     if (Array.isArray(state.recentAttempts)) {
       this.recentAttempts.length = 0;
       this.recentAttempts.push(
         ...state.recentAttempts.slice(-RECENT_ATTEMPT_CAPACITY)
       );
+    }
+    const cutoff = minuteStamp() - (BUCKET_COUNT - 1) * 6e4;
+    for (let i = 0; i < BUCKET_COUNT; i += 1) {
+      this.buckets[i] = emptyBucket(0);
+      this.attemptBuckets[i] = emptyAttemptBucket(0);
+    }
+    if (Array.isArray(state.buckets)) {
+      for (const b of state.buckets) {
+        if (b && typeof b.minute === "number" && Number.isFinite(b.minute) && b.minute >= cutoff) {
+          const idx = minuteStampIndex(b.minute, BUCKET_COUNT);
+          this.buckets[idx] = { ...emptyBucket(b.minute), ...b };
+        }
+      }
+    }
+    if (Array.isArray(state.attemptBuckets)) {
+      for (const b of state.attemptBuckets) {
+        if (b && typeof b.minute === "number" && Number.isFinite(b.minute) && b.minute >= cutoff) {
+          const idx = minuteStampIndex(b.minute, BUCKET_COUNT);
+          this.attemptBuckets[idx] = { ...emptyAttemptBucket(b.minute), ...b };
+        }
+      }
     }
   }
 };
@@ -15557,46 +15620,30 @@ function requestSucceeded(status, meta) {
   return status >= 200 && status < 400 && meta !== void 0 && (meta.outcome === "" || meta.outcome === "success");
 }
 
-// src/worker/session.ts
-var SESSION_COOKIE = "opencode_admin_session";
-var CRED_COOKIE = "opencode_admin_cred";
-var SESSION_TTL_MS = 8 * 60 * 60 * 1e3;
-var SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
-var sessions = /* @__PURE__ */ new Map();
-var dynamicUsername;
-var dynamicPassword;
-var dynamicPasswordHash;
-function getExpectedUser(env) {
-  return dynamicUsername ?? env?.ADMIN_USERNAME ?? "admin";
-}
-function getExpectedPass(env) {
-  return dynamicPassword ?? env?.ADMIN_PASSWORD ?? env?.WEBUI_PASSWORD ?? "";
-}
-function getDynamicPasswordHash() {
-  return dynamicPasswordHash;
-}
-function setDynamicCredentials(username, password, passHash) {
-  if (username !== void 0 && username.trim() !== "") {
-    dynamicUsername = username.trim();
+// src/worker/session-crypto.ts
+function isSecureRequest(request) {
+  const cfVisitor = request.headers.get("cf-visitor");
+  if (cfVisitor && cfVisitor.includes('"scheme":"https"')) {
+    return true;
   }
-  if (password !== void 0 && password !== "") {
-    dynamicPassword = password;
-  }
-  if (passHash !== void 0 && passHash !== "") {
-    dynamicPasswordHash = passHash;
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return false;
   }
 }
-function isPasswordConfigured(env, request) {
-  if (Boolean(env?.ADMIN_PASSWORD || env?.WEBUI_PASSWORD)) return true;
-  if (Boolean(dynamicPassword || dynamicPasswordHash)) return true;
-  if (request && getSavedCredFromRequest(request, env)) return true;
-  return false;
-}
-function getSessionSecret(env) {
-  const pass = getExpectedPass(env);
-  const user = getExpectedUser(env);
-  const hash = dynamicPasswordHash ?? "";
-  return `${user}:${pass}:${hash}:${env?.SESSION_SECRET ?? ""}`;
+function buildCookie(name, value, maxAgeSeconds, secure) {
+  const parts = [
+    `${name}=${value}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAgeSeconds}`
+  ];
+  if (secure) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
 }
 function hmacSha256(keyStr, message) {
   const enc = new TextEncoder();
@@ -15629,46 +15676,6 @@ function hmacSha256(keyStr, message) {
   }
   return hex;
 }
-function createSignedSessionToken(username, csrf, expires, secret) {
-  const payloadStr = JSON.stringify({ u: username, c: csrf, e: expires });
-  const bytes = new TextEncoder().encode(payloadStr);
-  let dataHex = "";
-  for (const b of bytes) {
-    dataHex += b.toString(16).padStart(2, "0");
-  }
-  const sig = hmacSha256(secret, dataHex);
-  return `${dataHex}.${sig}`;
-}
-function parseSignedToken(token, secret) {
-  const dot = token.indexOf(".");
-  if (dot === -1) return void 0;
-  const dataHex = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
-  if (!dataHex || !sig) return void 0;
-  const expectedSig = hmacSha256(secret, dataHex);
-  if (!constantTimeStringEquals(sig, expectedSig)) return void 0;
-  try {
-    const bytes = new Uint8Array(dataHex.length / 2);
-    for (let i = 0; i < dataHex.length; i += 2) {
-      bytes[i / 2] = parseInt(dataHex.slice(i, i + 2), 16);
-    }
-    const jsonStr = new TextDecoder().decode(bytes);
-    const parsed = JSON.parse(jsonStr);
-    if (typeof parsed.u !== "string" || typeof parsed.c !== "string" || typeof parsed.e !== "number") {
-      return void 0;
-    }
-    if (Date.now() > parsed.e) {
-      return void 0;
-    }
-    return {
-      username: parsed.u,
-      csrf: parsed.c,
-      expires: parsed.e
-    };
-  } catch {
-    return void 0;
-  }
-}
 function randomToken(len = 24) {
   const bytes = new Uint8Array(len);
   crypto.getRandomValues(bytes);
@@ -15694,22 +15701,33 @@ function parseCookies(cookieHeader) {
     return cookies;
   }
   for (const part of cookieHeader.split(";")) {
-    const [rawKey = "", rawVal = ""] = part.trim().split("=");
-    if (rawKey) {
-      cookies[rawKey.trim()] = decodeURIComponent(rawVal.trim());
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const rawVal = trimmed.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
     }
   }
   return cookies;
 }
-function createSignedCredentialToken(username, passHash, secret) {
-  const payloadStr = JSON.stringify({ u: username, p: passHash });
+function signPayload(payload, secret) {
+  const payloadStr = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(payloadStr);
   let dataHex = "";
-  for (const b of bytes) dataHex += b.toString(16).padStart(2, "0");
+  for (const b of bytes) {
+    dataHex += b.toString(16).padStart(2, "0");
+  }
   const sig = hmacSha256(secret, dataHex);
   return `${dataHex}.${sig}`;
 }
-function parseSignedCredentialToken(token, secret) {
+function verifyPayload(token, secret) {
+  if (!secret) return void 0;
   const dot = token.indexOf(".");
   if (dot === -1) return void 0;
   const dataHex = token.slice(0, dot);
@@ -15722,31 +15740,127 @@ function parseSignedCredentialToken(token, secret) {
     for (let i = 0; i < dataHex.length; i += 2) {
       bytes[i / 2] = parseInt(dataHex.slice(i, i + 2), 16);
     }
-    const jsonStr = new TextDecoder().decode(bytes);
-    const parsed = JSON.parse(jsonStr);
-    if (typeof parsed.u === "string" && typeof parsed.p === "string") {
-      return { username: parsed.u, passHash: parsed.p };
-    }
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : void 0;
   } catch {
+    return void 0;
+  }
+}
+
+// src/worker/session.ts
+var SESSION_COOKIE = "opencode_admin_session";
+var CRED_COOKIE = "opencode_admin_cred";
+var SESSION_TTL_MS = 8 * 60 * 60 * 1e3;
+var SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
+var sessions = /* @__PURE__ */ new Map();
+var dynamicUsername;
+var dynamicPassword;
+var dynamicPasswordHash;
+var dynamicCredVersion = "v1";
+var dynamicSecret;
+var dynamicPassSalt;
+function getExpectedUser(env) {
+  return dynamicUsername ?? env?.ADMIN_USERNAME ?? "admin";
+}
+function getExpectedPass(env) {
+  return dynamicPassword ?? env?.ADMIN_PASSWORD ?? env?.WEBUI_PASSWORD ?? "";
+}
+function getDynamicPasswordHash() {
+  return dynamicPasswordHash;
+}
+function getDynamicPassSalt() {
+  return dynamicPassSalt;
+}
+function setDynamicPassSalt(salt) {
+  dynamicPassSalt = salt && salt !== "" ? salt : void 0;
+}
+function setDynamicCredentials(username, password, passHash, credVersion) {
+  if (username !== void 0) {
+    dynamicUsername = username.trim() !== "" ? username.trim() : void 0;
+  }
+  if (password !== void 0) {
+    dynamicPassword = password !== "" ? password : void 0;
+  }
+  if (passHash !== void 0) {
+    dynamicPasswordHash = passHash !== "" ? passHash : void 0;
+  }
+  if (credVersion !== void 0 && credVersion !== "") {
+    dynamicCredVersion = credVersion;
+  }
+  if (!dynamicUsername && !dynamicPassword && !dynamicPasswordHash) {
+    dynamicSecret = void 0;
+    dynamicPassSalt = void 0;
+    dynamicCredVersion = "v1";
+  }
+}
+function isPasswordConfigured(env, request) {
+  if (Boolean(env?.ADMIN_PASSWORD || env?.WEBUI_PASSWORD)) return true;
+  if (Boolean(dynamicPassword || dynamicPasswordHash)) return true;
+  if (request && getSavedCredFromRequest(request, env)) return true;
+  return false;
+}
+function getSessionSecret(env) {
+  const envPass = env?.ADMIN_PASSWORD ?? env?.WEBUI_PASSWORD ?? "";
+  const envSecret = env?.SESSION_SECRET ?? "";
+  const hash = dynamicPasswordHash ?? "";
+  if (!envPass && !envSecret && !hash) {
+    return "";
+  }
+  const user = getExpectedUser(env);
+  if (!envSecret && !envPass && !dynamicSecret) {
+    dynamicSecret = randomToken(16);
+  }
+  return `${user}:${envPass}:${hash}:${dynamicCredVersion}:${envSecret || dynamicSecret || ""}`;
+}
+function createSignedSessionToken(username, csrf, expires, secret) {
+  return signPayload({ u: username, c: csrf, e: expires }, secret);
+}
+function parseSignedToken(token, secret) {
+  const parsed = verifyPayload(token, secret);
+  if (!parsed) return void 0;
+  const u = parsed["u"];
+  const c = parsed["c"];
+  const e = parsed["e"];
+  if (typeof u !== "string" || typeof c !== "string" || typeof e !== "number") {
+    return void 0;
+  }
+  if (Date.now() > e) {
+    return void 0;
+  }
+  return { username: u, csrf: c, expires: e };
+}
+function createSignedCredentialToken(username, passHash, secret, version = "v1") {
+  return signPayload({ u: username, p: passHash, v: version }, secret);
+}
+function parseSignedCredentialToken(token, secret) {
+  const parsed = verifyPayload(token, secret);
+  if (!parsed) return void 0;
+  const u = parsed["u"];
+  const p = parsed["p"];
+  const v = parsed["v"];
+  if (typeof u === "string" && typeof p === "string") {
+    return { username: u, passHash: p, version: typeof v === "string" && v ? v : "v1" };
   }
   return void 0;
 }
 function getSavedCredFromRequest(request, env) {
+  const secret = env?.SESSION_SECRET;
+  if (!secret) return void 0;
   const cookieHeader = request.headers.get("cookie");
   const cookies = parseCookies(cookieHeader);
   const credToken = cookies[CRED_COOKIE];
   if (!credToken) return void 0;
-  const secret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
   const cred = parseSignedCredentialToken(credToken, secret);
   if (cred) {
     if (!dynamicUsername) dynamicUsername = cred.username;
     if (!dynamicPasswordHash) dynamicPasswordHash = cred.passHash;
+    if (dynamicCredVersion === "v1" && cred.version) dynamicCredVersion = cred.version;
     return cred;
   }
   return void 0;
 }
 function getValidSession(request, env) {
-  if (!dynamicPassword && !dynamicPasswordHash) {
+  if (!env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD && !dynamicPassword && !dynamicPasswordHash) {
     getSavedCredFromRequest(request, env);
   }
   const cookieHeader = request.headers.get("cookie");
@@ -15774,7 +15888,7 @@ function getValidSession(request, env) {
 
 // src/worker/admin-account.ts
 async function handleAdminAccount(request, env, corsHeaders) {
-  const session = getValidSession(request);
+  const session = getValidSession(request, env);
   if (!session) {
     return new Response(
       JSON.stringify({ error: { message: "Session invalid or expired" } }) + "\n",
@@ -15800,7 +15914,15 @@ async function handleAdminAccount(request, env, corsHeaders) {
   }
   const currentPass = typeof body.current_password === "string" ? body.current_password : "";
   const expectedPass = getExpectedPass(env);
-  if (!constantTimeStringEquals(currentPass, expectedPass)) {
+  const dynHash = getDynamicPasswordHash();
+  const baseSecret = env?.SESSION_SECRET ?? "";
+  let passOk = false;
+  if (dynHash) {
+    passOk = constantTimeStringEquals(hmacSha256(baseSecret, currentPass), dynHash);
+  } else if (expectedPass) {
+    passOk = constantTimeStringEquals(currentPass, expectedPass);
+  }
+  if (!passOk) {
     return new Response(
       JSON.stringify({
         error: { code: "verification_failed", message: "current password is incorrect" }
@@ -15814,9 +15936,13 @@ async function handleAdminAccount(request, env, corsHeaders) {
   const usernameInput = typeof body.username === "string" ? body.username.trim() : "";
   const newPassword = typeof body.new_password === "string" ? body.new_password : "";
   const effectiveUsername = usernameInput !== "" ? usernameInput : getExpectedUser(env);
+  const nextHash = newPassword !== "" ? hmacSha256(baseSecret, newPassword) : dynHash;
+  const nextVer = randomToken(8);
   setDynamicCredentials(
     usernameInput !== "" ? usernameInput : void 0,
-    newPassword !== "" ? newPassword : void 0
+    newPassword !== "" ? newPassword : void 0,
+    nextHash,
+    nextVer
   );
   sessions.clear();
   const expires = Date.now() + SESSION_TTL_MS;
@@ -15828,11 +15954,19 @@ async function handleAdminAccount(request, env, corsHeaders) {
     csrf,
     expires
   });
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
-  headers.set(
+  headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure)
   );
+  if (nextHash && baseSecret && !env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD) {
+    const credToken = createSignedCredentialToken(effectiveUsername, nextHash, baseSecret, nextVer);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536e3, secure)
+    );
+  }
   headers.set("Content-Type", "application/json");
   return new Response(
     JSON.stringify({
@@ -15940,6 +16074,24 @@ function addWorkerLog(level, message, component = "worker") {
   });
   if (workerLogs.length > 500) {
     workerLogs.pop();
+  }
+}
+function exportWorkerLogsState() {
+  return {
+    next: nextLogSeq,
+    buffer: [...workerLogs]
+  };
+}
+function restoreWorkerLogsState(state) {
+  if (!state || typeof state !== "object") {
+    return;
+  }
+  if (typeof state.next === "number" && Number.isFinite(state.next) && state.next >= 0) {
+    nextLogSeq = Math.trunc(state.next);
+  }
+  if (Array.isArray(state.buffer)) {
+    workerLogs.length = 0;
+    workerLogs.push(...state.buffer.slice(0, 500));
   }
 }
 function handleAdminLogs(corsHeaders, after = 0) {
@@ -16690,6 +16842,135 @@ async function handleAdminSyncModels(env, corsHeaders) {
   }
 }
 
+// src/worker/state-store.ts
+var KV_STATE_KEY = "opencode2api:state:v1";
+var CACHE_STATE_URL = "https://opencode2api.internal/__state/v1.json";
+var isolateLoaded = false;
+var lastSyncAt = 0;
+var loadingPromise;
+var savingPromise;
+var pendingSave = false;
+function getKV(env) {
+  return env?.STATE_KV ?? env?.OPENCODE_STATE;
+}
+function getDefaultCache() {
+  const cachesObj = globalThis.caches;
+  return cachesObj?.default;
+}
+function applyPersistedState(parsed) {
+  if (!parsed || typeof parsed !== "object") {
+    return;
+  }
+  if (parsed.metrics && typeof parsed.metrics === "object") {
+    getWorkerMetrics().restoreState(parsed.metrics);
+  }
+  if (parsed.logs && typeof parsed.logs === "object") {
+    restoreWorkerLogsState(parsed.logs);
+  }
+}
+async function ensureWorkerStateLoaded(env, forceRefresh = false) {
+  const kv = getKV(env);
+  const now = Date.now();
+  if (isolateLoaded && (!forceRefresh || !kv || now - lastSyncAt < 2e3)) {
+    return;
+  }
+  if (loadingPromise) {
+    await loadingPromise;
+    return;
+  }
+  loadingPromise = (async () => {
+    try {
+      let loaded = null;
+      if (kv) {
+        try {
+          loaded = await kv.get(KV_STATE_KEY, "json");
+        } catch {
+          loaded = null;
+        }
+      } else {
+        const cache = getDefaultCache();
+        if (cache) {
+          try {
+            const match = await cache.match(CACHE_STATE_URL);
+            if (match) {
+              loaded = await match.json();
+            }
+          } catch {
+            loaded = null;
+          }
+        }
+      }
+      if (loaded) {
+        const currentTotal = getWorkerMetrics().snapshot().lifetime.total;
+        const loadedTotal = typeof loaded.metrics?.total === "number" ? loaded.metrics.total : 0;
+        if (!isolateLoaded || loadedTotal >= currentTotal) {
+          applyPersistedState(loaded);
+        }
+      }
+      isolateLoaded = true;
+      lastSyncAt = Date.now();
+    } finally {
+      loadingPromise = void 0;
+    }
+  })();
+  await loadingPromise;
+}
+async function saveWorkerState(env) {
+  if (savingPromise) {
+    pendingSave = true;
+    await savingPromise;
+    if (!pendingSave) {
+      return;
+    }
+  }
+  savingPromise = (async () => {
+    do {
+      pendingSave = false;
+      const state = {
+        version: 1,
+        saved_at: (/* @__PURE__ */ new Date()).toISOString(),
+        metrics: getWorkerMetrics().exportState(),
+        logs: exportWorkerLogsState()
+      };
+      const serialized = JSON.stringify(state);
+      const kv = getKV(env);
+      if (kv) {
+        try {
+          await kv.put(KV_STATE_KEY, serialized);
+        } catch {
+        }
+      }
+      const cache = getDefaultCache();
+      if (cache) {
+        try {
+          await cache.put(
+            CACHE_STATE_URL,
+            new Response(serialized, {
+              headers: {
+                "Content-Type": "application/json",
+                "Cache-Control": "private, max-age=2592000"
+              }
+            })
+          );
+        } catch {
+        }
+      }
+      lastSyncAt = Date.now();
+    } while (pendingSave);
+  })();
+  try {
+    await savingPromise;
+  } finally {
+    savingPromise = void 0;
+  }
+}
+function scheduleWorkerStateSave(env, ctx) {
+  const task = saveWorkerState(env).catch(() => void 0);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  }
+}
+
 // src/worker/http.ts
 var CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -16748,8 +17029,8 @@ function errorResponse(protocol, status, message, kind) {
 }
 
 // src/worker/admin-inference.ts
-async function handleAdminDebugInference(request, env, corsHeaders) {
-  const session = getValidSession(request);
+async function handleAdminDebugInference(request, env, corsHeaders, ctx) {
+  const session = getValidSession(request, env);
   if (!session) {
     return new Response(
       JSON.stringify({ error: { message: "Session invalid or expired" } }) + "\n",
@@ -16794,7 +17075,76 @@ async function handleAdminDebugInference(request, env, corsHeaders) {
       corsHeaders
     );
     if (payload.stream === true && upstreamResp.status >= 200 && upstreamResp.status < 300) {
-      return new Response(upstreamResp.body, {
+      let recorded = false;
+      let resolveDone;
+      const donePromise = new Promise((resolve) => {
+        resolveDone = resolve;
+      });
+      const finishStream = (outcome) => {
+        if (recorded) return;
+        recorded = true;
+        const duration_ms2 = Date.now() - started;
+        addWorkerLog(
+          outcome === "success" ? "info" : "warn",
+          `Playground debug stream ${model} -> ${upstreamResp.status} (${duration_ms2}ms, ${outcome})`,
+          "playground"
+        );
+        getWorkerMetrics().record("/api/debug/inference", upstreamResp.status, duration_ms2, {
+          modelAlias: "",
+          model,
+          tier: "zen",
+          protocol,
+          request: ids.request,
+          session: ids.session,
+          keyId: "",
+          channel: "playground",
+          anonymous: true,
+          proxy: "cloudflare-worker",
+          attempts: 1,
+          legs: [],
+          stop: "",
+          tail: "",
+          stream: true,
+          serverKeyId: "",
+          shaped: false,
+          toolAlias: "",
+          usage: void 0,
+          usageReported: false,
+          attemptOutcome: outcome,
+          outcome
+        });
+        void saveWorkerState(env).catch(() => void 0).finally(resolveDone);
+      };
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(donePromise);
+      }
+      let outBody = upstreamResp.body;
+      if (upstreamResp.body) {
+        const reader = upstreamResp.body.getReader();
+        outBody = new ReadableStream({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                finishStream("success");
+                controller.close();
+                return;
+              }
+              controller.enqueue(value);
+            } catch (err) {
+              finishStream("stream_error");
+              controller.error(err);
+            }
+          },
+          async cancel(reason) {
+            finishStream("cancelled");
+            await reader.cancel(reason).catch(() => void 0);
+          }
+        });
+      } else {
+        finishStream("success");
+      }
+      return new Response(outBody, {
         status: upstreamResp.status,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -16831,6 +17181,7 @@ async function handleAdminDebugInference(request, env, corsHeaders) {
       attemptOutcome: ok ? "success" : "failed",
       outcome: ok ? "success" : "failed"
     });
+    scheduleWorkerStateSave(env, ctx);
     let respBody = null;
     try {
       const text = await upstreamResp.text();
@@ -16853,6 +17204,32 @@ async function handleAdminDebugInference(request, env, corsHeaders) {
   } catch (err) {
     const duration_ms = Date.now() - started;
     const message = err instanceof Error ? err.message : String(err);
+    addWorkerLog("error", `Playground debug inference ${model} failed: ${message}`, "playground");
+    getWorkerMetrics().record("/api/debug/inference", 500, duration_ms, {
+      modelAlias: "",
+      model,
+      tier: "zen",
+      protocol,
+      request: ids.request,
+      session: ids.session,
+      keyId: "",
+      channel: "playground",
+      anonymous: true,
+      proxy: "cloudflare-worker",
+      attempts: 1,
+      legs: [],
+      stop: "",
+      tail: "",
+      stream: payload.stream === true,
+      serverKeyId: "",
+      shaped: false,
+      toolAlias: "",
+      usage: void 0,
+      usageReported: false,
+      attemptOutcome: "failed",
+      outcome: "failed"
+    });
+    scheduleWorkerStateSave(env, ctx);
     return new Response(
       JSON.stringify({
         ok: false,
@@ -16882,7 +17259,6 @@ function handleAdminQuota(env, corsHeaders) {
   const accounts = goKeys.map((key, index) => ({
     id: fingerprintSecret(key),
     name: `Go Account ${index + 1}`,
-    key,
     display: maskSecret(key),
     status: "active",
     windows: {}
@@ -17222,8 +17598,11 @@ function getWorkerManualInstructions() {
 
 // src/worker/admin-update.ts
 function isTestOrValidSession(request, env) {
-  if (request.url.includes("worker.test")) {
-    return true;
+  try {
+    if (new URL(request.url).hostname === "worker.test") {
+      return true;
+    }
+  } catch {
   }
   return Boolean(getValidSession(request, env));
 }
@@ -17386,13 +17765,6 @@ function jsonResp2(data, status, cors) {
 }
 
 // src/worker/admin.ts
-var workerStartTime = 0;
-function getWorkerStartTime() {
-  if (workerStartTime <= 0 || workerStartTime < 16e11) {
-    workerStartTime = Date.now();
-  }
-  return workerStartTime;
-}
 var workerMetrics = null;
 function getWorkerMetrics() {
   if (!workerMetrics) {
@@ -17400,10 +17772,13 @@ function getWorkerMetrics() {
   }
   return workerMetrics;
 }
+function getWorkerStartTime() {
+  return getWorkerMetrics().started;
+}
 async function handleAdminSetup(request, env, corsHeaders) {
-  if (Boolean(env?.ADMIN_PASSWORD || env?.WEBUI_PASSWORD)) {
+  if (isPasswordConfigured(env, request)) {
     return jsonResp3(
-      { error: { message: "Admin password already set in environment variables" } },
+      { error: { message: "Admin credentials already configured" } },
       400,
       corsHeaders
     );
@@ -17419,24 +17794,31 @@ async function handleAdminSetup(request, env, corsHeaders) {
   if (!password) {
     return jsonResp3({ error: { message: "Password is required" } }, 400, corsHeaders);
   }
-  const baseSecret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
-  const passHash = hmacSha256(baseSecret, password);
-  setDynamicCredentials(username, password, passHash);
-  const credToken = createSignedCredentialToken(username, passHash, baseSecret);
+  const baseSecret = env?.SESSION_SECRET ?? "";
+  const passSalt = baseSecret || randomToken(16);
+  setDynamicPassSalt(baseSecret ? void 0 : passSalt);
+  const passHash = hmacSha256(passSalt, password);
+  const credVer = randomToken(8);
+  setDynamicCredentials(username, password, passHash, credVer);
+  sessions.clear();
   const expires = Date.now() + SESSION_TTL_MS;
   const csrf = randomToken(16);
   const secret = getSessionSecret(env);
   const token = createSignedSessionToken(username, csrf, expires, secret);
   sessions.set(token, { username, csrf, expires });
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
   headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure)
   );
-  headers.append(
-    "Set-Cookie",
-    `${CRED_COOKIE}=${credToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`
-  );
+  if (baseSecret) {
+    const credToken = createSignedCredentialToken(username, passHash, baseSecret, credVer);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536e3, secure)
+    );
+  }
   headers.set("Content-Type", "application/json");
   return new Response(
     JSON.stringify({ success: true, username, csrf_token: csrf }) + "\n",
@@ -17460,7 +17842,7 @@ async function handleAdminLogin(request, env, corsHeaders) {
   const password = typeof body.password === "string" ? body.password : "";
   let authOk = false;
   if (dynHash) {
-    const baseSecret = `${env?.SESSION_SECRET ?? "opencode-default-secret"}`;
+    const baseSecret = env?.SESSION_SECRET || getDynamicPassSalt() || "";
     const hash = hmacSha256(baseSecret, password);
     authOk = constantTimeStringEquals(username, expectedUser) && constantTimeStringEquals(hash, dynHash);
   } else if (expectedPass) {
@@ -17482,11 +17864,19 @@ async function handleAdminLogin(request, env, corsHeaders) {
     csrf,
     expires
   });
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
-  headers.set(
+  headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure)
   );
+  if (dynHash && env?.SESSION_SECRET && !env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD) {
+    const credToken = createSignedCredentialToken(expectedUser, dynHash, env.SESSION_SECRET);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536e3, secure)
+    );
+  }
   headers.set("Content-Type", "application/json");
   return new Response(
     JSON.stringify({ success: true, username, csrf_token: csrf }) + "\n",
@@ -17507,16 +17897,40 @@ function handleAdminSession(request, env, corsHeaders) {
       corsHeaders
     );
   }
-  return jsonResp3(
-    {
+  const remainingMs = session.expires - Date.now();
+  const headers = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+  let effectiveExpires = session.expires;
+  let effectiveCsrf = session.csrf;
+  const hasCookieAuth = Boolean(parseCookies(request.headers.get("cookie"))[SESSION_COOKIE]);
+  if (hasCookieAuth && remainingMs < SESSION_TTL_MS / 2) {
+    effectiveExpires = Date.now() + SESSION_TTL_MS;
+    effectiveCsrf = randomToken(16);
+    const secret = getSessionSecret(env);
+    const renewedToken = createSignedSessionToken(
+      session.username,
+      effectiveCsrf,
+      effectiveExpires,
+      secret
+    );
+    sessions.set(renewedToken, {
+      username: session.username,
+      csrf: effectiveCsrf,
+      expires: effectiveExpires
+    });
+    headers.set(
+      "Set-Cookie",
+      buildCookie(SESSION_COOKIE, renewedToken, SESSION_MAX_AGE_SECONDS, isSecureRequest(request))
+    );
+  }
+  return new Response(
+    JSON.stringify({
       authenticated: true,
       username: session.username,
-      csrf_token: session.csrf,
+      csrf_token: effectiveCsrf,
       needs_setup: false,
-      ttl: Math.max(0, Math.floor((session.expires - Date.now()) / 1e3))
-    },
-    200,
-    corsHeaders
+      ttl: Math.max(0, Math.floor((effectiveExpires - Date.now()) / 1e3))
+    }) + "\n",
+    { status: 200, headers }
   );
 }
 function handleAdminLogout(request, corsHeaders) {
@@ -17526,7 +17940,7 @@ function handleAdminLogout(request, corsHeaders) {
     sessions.delete(token);
   }
   const headers = new Headers(corsHeaders);
-  headers.set("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Max-Age=0`);
+  headers.set("Set-Cookie", buildCookie(SESSION_COOKIE, "", 0, isSecureRequest(request)));
   headers.set("Content-Type", "application/json");
   return new Response(JSON.stringify({ success: true }) + "\n", {
     status: 200,
@@ -17611,9 +18025,9 @@ function jsonResp3(data, status, cors) {
 
 // src/worker/index.ts
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await handle(request, env);
+      return await handle(request, env, ctx);
     } catch (error) {
       return jsonResponse(
         {
@@ -17629,14 +18043,14 @@ var index_default = {
     }
   }
 };
-async function handle(request, env) {
-  getWorkerStartTime();
+async function handle(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   const base = getWebUIBasePath(env);
   const adminApi = base && url.pathname.startsWith(base + "/api/") ? url.pathname.slice(base.length) : url.pathname.startsWith("/api/") ? url.pathname : null;
+  const isTelemetryRead = adminApi === "/api/monitor" || adminApi === "/api/logs" || adminApi === "/api/logs/stream";
   if ((adminApi === "/api/auth/setup" || adminApi === "/api/auth/signup") && request.method === "POST") {
     return handleAdminSetup(request, env, CORS_HEADERS);
   }
@@ -17649,6 +18063,32 @@ async function handle(request, env) {
   if (adminApi === "/api/auth/logout" && request.method === "POST") {
     return handleAdminLogout(request, CORS_HEADERS);
   }
+  if (adminApi) {
+    const adminSession = getValidSession(request, env);
+    if (!adminSession) {
+      return jsonResponse({ error: { message: "Session invalid or expired" } }, 401);
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const origin = request.headers.get("origin");
+      if (origin && origin !== "") {
+        try {
+          if (new URL(origin).host.toLowerCase() !== url.host.toLowerCase()) {
+            return jsonResponse({ error: { message: "origin not allowed" } }, 403);
+          }
+        } catch {
+          return jsonResponse({ error: { message: "origin not allowed" } }, 403);
+        }
+      }
+      const csrfHeader = request.headers.get("x-csrf-token");
+      if (csrfHeader !== null && csrfHeader !== adminSession.csrf) {
+        return jsonResponse({ error: { message: "CSRF token mismatch" } }, 403);
+      }
+    }
+    await ensureWorkerStateLoaded(env, isTelemetryRead);
+  } else {
+    await ensureWorkerStateLoaded(env, false);
+  }
+  getWorkerStartTime();
   if (adminApi === "/api/account" && request.method === "PUT") {
     return handleAdminAccount(request, env, CORS_HEADERS);
   }
@@ -17677,7 +18117,7 @@ async function handle(request, env) {
     return handleAdminQuota(env, CORS_HEADERS);
   }
   if (adminApi === "/api/debug/inference" && request.method === "POST") {
-    return handleAdminDebugInference(request, env, CORS_HEADERS);
+    return handleAdminDebugInference(request, env, CORS_HEADERS, ctx);
   }
   if (adminApi === "/api/logs" && request.method === "GET") {
     const after = Number(url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0) || 0;
@@ -17862,6 +18302,7 @@ async function handle(request, env) {
       attemptOutcome: isSuccess ? "success" : "failed",
       outcome: isSuccess ? "success" : "failed"
     });
+    scheduleWorkerStateSave(env, ctx);
   }
 }
 function authorized(request, env) {

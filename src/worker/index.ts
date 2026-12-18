@@ -29,8 +29,16 @@ import {
   handleWorkerApplyUpdate,
   getWorkerMetrics,
   getWorkerStartTime,
+  getValidSession,
 } from "./admin.js";
 import { addWorkerLog } from "./admin-logs.js";
+import {
+  ensureWorkerStateLoaded,
+  scheduleWorkerStateSave,
+  type WorkerExecutionContext,
+  type WorkerKVNamespace,
+  type WorkerStateEnv,
+} from "./state-store.js";
 import { handleWorkerModelsResponse } from "./models.js";
 import {
   forwardWithUnlimitedGuard,
@@ -62,6 +70,9 @@ export interface WorkerEnv {
   WEBUI_PATH?: string;
   ADMIN_PATH?: string;
   WEBUI_ENABLED?: string;
+  SESSION_SECRET?: string;
+  STATE_KV?: WorkerKVNamespace;
+  OPENCODE_STATE?: WorkerKVNamespace;
 }
 
 // The Worker serves the API and, when it is enabled, the control WebUI.
@@ -69,9 +80,10 @@ export default {
   async fetch(
     request: Request,
     env: WorkerEnv,
+    ctx?: WorkerExecutionContext,
   ): Promise<Response> {
     try {
-      return await handle(request, env);
+      return await handle(request, env, ctx);
     } catch (error) {
       return jsonResponse(
         {
@@ -89,8 +101,11 @@ export default {
 };
 
 // handle serves one request.
-async function handle(request: Request, env: WorkerEnv): Promise<Response> {
-  getWorkerStartTime();
+async function handle(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContext,
+): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -100,6 +115,11 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   const adminApi = base && url.pathname.startsWith(base + "/api/")
     ? url.pathname.slice(base.length)
     : (url.pathname.startsWith("/api/") ? url.pathname : null);
+
+  const isTelemetryRead =
+    adminApi === "/api/monitor" ||
+    adminApi === "/api/logs" ||
+    adminApi === "/api/logs/stream";
 
   // WebUI Admin Authentication & Monitoring endpoints
   if ((adminApi === "/api/auth/setup" || adminApi === "/api/auth/signup") && request.method === "POST") {
@@ -114,6 +134,34 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
   if (adminApi === "/api/auth/logout" && request.method === "POST") {
     return handleAdminLogout(request, CORS_HEADERS);
   }
+
+  if (adminApi) {
+    const adminSession = getValidSession(request, env as never);
+    if (!adminSession) {
+      return jsonResponse({ error: { message: "Session invalid or expired" } }, 401);
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const origin = request.headers.get("origin");
+      if (origin && origin !== "") {
+        try {
+          if (new URL(origin).host.toLowerCase() !== url.host.toLowerCase()) {
+            return jsonResponse({ error: { message: "origin not allowed" } }, 403);
+          }
+        } catch {
+          return jsonResponse({ error: { message: "origin not allowed" } }, 403);
+        }
+      }
+      const csrfHeader = request.headers.get("x-csrf-token");
+      if (csrfHeader !== null && csrfHeader !== adminSession.csrf) {
+        return jsonResponse({ error: { message: "CSRF token mismatch" } }, 403);
+      }
+    }
+    await ensureWorkerStateLoaded(env as WorkerStateEnv, isTelemetryRead);
+  } else {
+    await ensureWorkerStateLoaded(env as WorkerStateEnv, false);
+  }
+  getWorkerStartTime();
+
   if (adminApi === "/api/account" && request.method === "PUT") {
     return handleAdminAccount(request, env as never, CORS_HEADERS);
   }
@@ -142,7 +190,7 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
     return handleAdminQuota(env as never, CORS_HEADERS);
   }
   if (adminApi === "/api/debug/inference" && request.method === "POST") {
-    return handleAdminDebugInference(request, env, CORS_HEADERS);
+    return handleAdminDebugInference(request, env, CORS_HEADERS, ctx);
   }
   if (adminApi === "/api/logs" && request.method === "GET") {
     const after = Number(url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0) || 0;
@@ -356,6 +404,7 @@ async function handle(request: Request, env: WorkerEnv): Promise<Response> {
       attemptOutcome: isSuccess ? "success" : "failed",
       outcome: isSuccess ? "success" : "failed",
     });
+    scheduleWorkerStateSave(env as WorkerStateEnv, ctx);
   }
 }
 

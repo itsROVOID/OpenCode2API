@@ -1,5 +1,6 @@
 import {
   SESSION_COOKIE,
+  CRED_COOKIE,
   SESSION_TTL_MS,
   SESSION_MAX_AGE_SECONDS,
   sessions,
@@ -8,9 +9,14 @@ import {
   getValidSession,
   getExpectedPass,
   getExpectedUser,
+  getDynamicPasswordHash,
   setDynamicCredentials,
   createSignedSessionToken,
+  createSignedCredentialToken,
+  hmacSha256,
   getSessionSecret,
+  isSecureRequest,
+  buildCookie,
 } from "./session.js";
 
 // handleAdminAccount updates worker admin credentials and issues a fresh session.
@@ -19,7 +25,7 @@ export async function handleAdminAccount(
   env: Record<string, string | undefined>,
   corsHeaders: Record<string, string>,
 ): Promise<Response> {
-  const session = getValidSession(request);
+  const session = getValidSession(request, env);
   if (!session) {
     return new Response(
       JSON.stringify({ error: { message: "Session invalid or expired" } }) + "\n",
@@ -47,7 +53,15 @@ export async function handleAdminAccount(
 
   const currentPass = typeof body.current_password === "string" ? body.current_password : "";
   const expectedPass = getExpectedPass(env);
-  if (!constantTimeStringEquals(currentPass, expectedPass)) {
+  const dynHash = getDynamicPasswordHash();
+  const baseSecret = env?.SESSION_SECRET ?? "";
+  let passOk = false;
+  if (dynHash) {
+    passOk = constantTimeStringEquals(hmacSha256(baseSecret, currentPass), dynHash);
+  } else if (expectedPass) {
+    passOk = constantTimeStringEquals(currentPass, expectedPass);
+  }
+  if (!passOk) {
     return new Response(
       JSON.stringify({
         error: { code: "verification_failed", message: "current password is incorrect" },
@@ -62,10 +76,14 @@ export async function handleAdminAccount(
   const usernameInput = typeof body.username === "string" ? body.username.trim() : "";
   const newPassword = typeof body.new_password === "string" ? body.new_password : "";
   const effectiveUsername = usernameInput !== "" ? usernameInput : getExpectedUser(env);
+  const nextHash = newPassword !== "" ? hmacSha256(baseSecret, newPassword) : dynHash;
+  const nextVer = randomToken(8);
 
   setDynamicCredentials(
     usernameInput !== "" ? usernameInput : undefined,
     newPassword !== "" ? newPassword : undefined,
+    nextHash,
+    nextVer,
   );
 
   sessions.clear();
@@ -80,11 +98,19 @@ export async function handleAdminAccount(
     expires,
   });
 
+  const secure = isSecureRequest(request);
   const headers = new Headers(corsHeaders);
-  headers.set(
+  headers.append(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    buildCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS, secure),
   );
+  if (nextHash && baseSecret && !env?.ADMIN_PASSWORD && !env?.WEBUI_PASSWORD) {
+    const credToken = createSignedCredentialToken(effectiveUsername, nextHash, baseSecret, nextVer);
+    headers.append(
+      "Set-Cookie",
+      buildCookie(CRED_COOKIE, credToken, 31536000, secure),
+    );
+  }
   headers.set("Content-Type", "application/json");
 
   return new Response(
