@@ -51,6 +51,7 @@ export interface WorkerEnv {
   API_KEY?: string;
   OPENCODE_ZEN_KEYS?: string;
   OPENCODE_GO_KEYS?: string;
+  KILO_API_KEYS?: string;
   UPSTREAM_ZEN?: string;
   UPSTREAM_GO?: string;
   UPSTREAM_ANONYMOUS?: string;

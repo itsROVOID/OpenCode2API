@@ -9,7 +9,10 @@ import type { Metrics } from "../telemetry/metrics.js";
 import type { UpstreamAttemptRecord } from "../types/inference.js";
 import { keyDisplayId } from "../config/secrets.js";
 import { buildEdgeFetchInit } from "../unlimited/lane.js";
-import { KILO_ANONYMOUS_TOKEN, KILO_GATEWAY_BASE } from "../unlimited/kilo.js";
+import {
+  buildKiloUpstreamRequest,
+  parseRateLimitDelayMs,
+} from "../unlimited/index.js";
 import {
   type UpstreamResponse,
 } from "./upstream-client.js";
@@ -25,6 +28,9 @@ export interface AttemptOutcome {
   // shaped reports whether the body was force streamed upstream, so the
   // gateway collapses the events back for a non-streaming client.
   shaped: boolean;
+  // upstreamProtocol records the actual wire protocol when a fallback lane
+  // (e.g. Kilo) speaks a different protocol than route.protocol.
+  upstreamProtocol?: Protocol | undefined;
 }
 
 // AttemptPools are the key pools of the two tiers.
@@ -38,6 +44,7 @@ export interface KeyPoolLike {
   isEmpty(): boolean;
   cursorFor(affinity: string): KeyCursorLike;
   markSuccess(node: KeyNodeLike): void;
+  markCooldown(node: KeyNodeLike, delayMs: number, now?: number): void;
   markFailure(
     node: KeyNodeLike,
     status: number,
@@ -63,6 +70,16 @@ export interface UpstreamLanes {
   zen: string;
   go: string;
   anonymous: string;
+}
+
+const EMPTY_STREAM: AsyncIterable<Uint8Array> = {
+  async *[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+    // empty
+  },
+};
+
+function bodyStreamOf(body: ReadableStream<Uint8Array> | null): AsyncIterable<Uint8Array> {
+  return body === null ? EMPTY_STREAM : (body as unknown as AsyncIterable<Uint8Array>);
 }
 
 // sendRequest performs one upstream request and returns the response.
@@ -97,7 +114,7 @@ export async function sendRequest(
     return {
       status: response.status,
       headers: response.headers,
-      stream: response.body as unknown as AsyncIterable<Uint8Array>,
+      stream: bodyStreamOf(response.body),
     };
   } finally {
     clearTimeout(timer);
@@ -145,24 +162,12 @@ export function outcomeFor(status: number, error: Error | undefined): string {
   return "request_error";
 }
 
-// parseRetryAfterHeader reads the Retry-After header of a response.
-export function parseRetryAfterHeader(headers: Headers | undefined): number {
-  if (headers === undefined) {
-    return 0;
-  }
-  const value = headers.get("retry-after");
-  if (value === null) {
-    return 0;
-  }
-  const seconds = Number(value.trim());
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return seconds * 1000;
-  }
-  const when = Date.parse(value);
-  if (Number.isNaN(when)) {
-    return 0;
-  }
-  return Math.max(when - Date.now(), 0);
+// parseRetryAfterHeader reads rate-limit delay headers and optional body text.
+export function parseRetryAfterHeader(
+  headers: Headers | undefined,
+  bodyText = "",
+): number {
+  return parseRateLimitDelayMs(headers, bodyText);
 }
 
 // keyDisplayOf returns the display id of a key.
@@ -212,8 +217,8 @@ export function buildAttemptRecord(
 export async function attemptKiloAnonymous(
   metrics: Metrics,
   timeoutSeconds: number,
+  protocol: Protocol,
   body: string,
-  ids: RequestIDs,
   requestID: string,
   model: string,
   kiloModel: string,
@@ -222,27 +227,35 @@ export async function attemptKiloAnonymous(
   try {
     const parsed = JSON.parse(body) as unknown;
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      payload = { ...(parsed as Record<string, unknown>), model: kiloModel, stream: true };
+      payload = parsed as Record<string, unknown>;
     }
   } catch {
-    // Keep original body if invalid JSON.
+    // Keep empty payload if invalid JSON.
   }
-  const kiloBody = Object.keys(payload).length > 0 ? JSON.stringify(payload) : body;
+  const req = buildKiloUpstreamRequest(kiloModel, protocol, payload, true);
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, timeoutSeconds * 1000);
   const started = Date.now();
   let response: UpstreamResponse | undefined;
   let error: Error | undefined;
   try {
-    response = await sendRequest(
-      KILO_GATEWAY_BASE,
-      "chat",
-      kiloBody,
-      ids,
-      KILO_ANONYMOUS_TOKEN,
-      timeoutSeconds,
-      "",
-    );
+    const res = await fetch(req.url, {
+      method: "POST",
+      headers: req.headers,
+      body: req.body,
+      signal: controller.signal,
+    });
+    response = {
+      status: res.status,
+      headers: res.headers,
+      stream: bodyStreamOf(res.body),
+    };
   } catch (caught) {
     error = caught instanceof Error ? caught : new Error(String(caught));
+  } finally {
+    clearTimeout(timer);
   }
   const durationMs = Date.now() - started;
   const status = response?.status ?? 0;
@@ -266,6 +279,7 @@ export async function attemptKiloAnonymous(
     records: [record],
     alias: "",
     shaped: true,
+    upstreamProtocol: "chat",
   };
 }
 

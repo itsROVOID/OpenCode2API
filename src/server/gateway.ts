@@ -68,6 +68,7 @@ export class Gateway {
       this.config.retry.timeout_seconds,
       this.logger,
       this.metrics,
+      this.config.performance.failure_cooldown_seconds,
     );
   }
 

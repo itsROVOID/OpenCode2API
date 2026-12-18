@@ -9921,11 +9921,11 @@ var COOLDOWN_SECONDS = 75;
 var MAX_HOP_TRIES = 8;
 var BLACKLIST_MAX = 200;
 function isQuotaWall(status, bodyText) {
-  if (status === 429) {
+  if (status === 429 || status === 402 || status === 529) {
     return true;
   }
   const lower = bodyText.toLowerCase();
-  if (lower.includes("quotaexceeded") || lower.includes("free usage limit reached") || lower.includes("freetiererror") || lower.includes("rate_limit_exceeded")) {
+  if (lower.includes("quotaexceeded") || lower.includes("free usage limit reached") || lower.includes("freeusagelimiterror") || lower.includes("gousagelimiterror") || lower.includes("freetiererror") || lower.includes("rate_limit_exceeded") || lower.includes("rate_limit_error") || lower.includes("rate limit exceeded") || lower.includes("creditlimitexceeded") || lower.includes("account budget exceeded")) {
     return true;
   }
   return false;
@@ -10018,17 +10018,17 @@ var UnlimitedGuard = class {
     return this.activeLane;
   }
   // executeWithGuard runs an upstream attempt and automatically hops up to
-  // MAX_HOP_TRIES times when a quota wall is encountered.
-  async executeWithGuard(attemptFn) {
+  // maxAttempts times when a quota wall is encountered.
+  async executeWithGuard(attemptFn, maxAttempts = MAX_HOP_TRIES) {
     let lane = this.current();
     let lastResult = await attemptFn(lane, 1);
     if (!isQuotaWall(lastResult.status, lastResult.bodyPreview)) {
       return lastResult;
     }
     let tries = 0;
-    while (tries < MAX_HOP_TRIES) {
+    while (tries < maxAttempts) {
       tries += 1;
-      lane = this.hop(this.pool, true);
+      lane = this.hop(this.pool, lastResult.burnEdge ?? true);
       lastResult = await attemptFn(lane, tries + 1);
       if (!isQuotaWall(lastResult.status, lastResult.bodyPreview)) {
         return lastResult;
@@ -14319,7 +14319,7 @@ function kiloFallbackChain(raw) {
   }
   return chain;
 }
-function buildKiloUpstreamRequest(kiloModel, protocol, payload, stream, baseURL = KILO_GATEWAY_BASE) {
+function buildKiloUpstreamRequest(kiloModel, protocol, payload, stream, baseURL = KILO_GATEWAY_BASE, apiKey = KILO_ANONYMOUS_TOKEN) {
   const converted = protocol === "chat" || protocol === "systemone" ? { ...payload } : convertRequest(protocol, "chat", payload);
   const bodyObj = {
     ...converted,
@@ -14327,7 +14327,7 @@ function buildKiloUpstreamRequest(kiloModel, protocol, payload, stream, baseURL 
     stream
   };
   const headers = new Headers({
-    Authorization: `Bearer ${KILO_ANONYMOUS_TOKEN}`,
+    Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
     Accept: stream ? "text/event-stream" : "application/json",
     "User-Agent": V2_USER_AGENT
@@ -14369,6 +14369,192 @@ async function normalizeUnlimitedResponse(response, upstreamProtocol, clientProt
   headers.set("Content-Type", "application/json");
   return new Response(jsonText, { status: response.status, headers });
 }
+
+// src/unlimited/rate-limit.ts
+var DEFAULT_COOLDOWN_MS = 15e3;
+var MAX_COOLDOWN_MS = 3e5;
+var MAX_EXPLICIT_DELAY_MS = 36e5;
+var MAX_BOUNDED_WAIT_MS = 8e3;
+var BREAKER_MAX_ENTRIES = 256;
+function parseDurationMs(raw, nowMs) {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.length > 128) {
+    return 0;
+  }
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    if (numeric >= 1e12) {
+      return Math.max(0, Math.round(numeric - nowMs));
+    }
+    if (numeric >= 1e9) {
+      return Math.max(0, Math.round(numeric * 1e3 - nowMs));
+    }
+    return Math.round(numeric * 1e3);
+  }
+  let totalMs = 0;
+  let matched = false;
+  const pattern = /(?<!\d|\.)(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
+  for (const match of trimmed.matchAll(pattern)) {
+    const amount = Number(match[1]);
+    const unit = (match[2] ?? "").toLowerCase();
+    if (!Number.isFinite(amount) || amount <= 0) {
+      continue;
+    }
+    matched = true;
+    if (unit === "ms") totalMs += amount;
+    else if (unit === "s") totalMs += amount * 1e3;
+    else if (unit === "m") totalMs += amount * 6e4;
+    else if (unit === "h") totalMs += amount * 36e5;
+  }
+  if (matched) {
+    return Math.round(totalMs);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - nowMs);
+  }
+  return 0;
+}
+function parseRateLimitDelayMs(headers, bodyText = "", nowMs = Date.now()) {
+  let maxDelay = 0;
+  const record = (ms) => {
+    if (Number.isFinite(ms) && ms > maxDelay) {
+      maxDelay = ms;
+    }
+  };
+  if (headers !== void 0) {
+    const retryAfterMs = Number((headers.get("retry-after-ms") ?? "").trim());
+    if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+      record(Math.round(retryAfterMs));
+    }
+    const retryAfter = headers.get("retry-after");
+    if (retryAfter !== null) {
+      record(parseDurationMs(retryAfter, nowMs));
+    }
+    for (const headerName of [
+      "x-ratelimit-reset",
+      "x-ratelimit-reset-requests",
+      "x-ratelimit-reset-tokens"
+    ]) {
+      const value = headers.get(headerName);
+      if (value !== null) {
+        record(parseDurationMs(value, nowMs));
+      }
+    }
+  }
+  if (bodyText !== "") {
+    const match = /"retryAfterMs"\s*:\s*(\d+)/.exec(bodyText);
+    if (match !== null) {
+      const bodyMs = Number(match[1]);
+      if (Number.isFinite(bodyMs) && bodyMs > 0) {
+        record(bodyMs);
+      }
+    }
+  }
+  return Math.min(maxDelay, MAX_EXPLICIT_DELAY_MS);
+}
+function shouldProactivelyCooldown(headers) {
+  if (headers === void 0) {
+    return false;
+  }
+  for (const name of [
+    "x-ratelimit-remaining",
+    "x-ratelimit-remaining-requests"
+  ]) {
+    const raw = headers.get(name);
+    if (raw !== null && raw.trim() === "0") {
+      return true;
+    }
+  }
+  return false;
+}
+function computeJitteredWaitMs(delayMs, maxWaitMs = MAX_BOUNDED_WAIT_MS) {
+  if (!Number.isFinite(delayMs) || delayMs <= 0 || delayMs > maxWaitMs) {
+    return 0;
+  }
+  return Math.min(Math.round(delayMs + Math.random() * 250), maxWaitMs);
+}
+var CandidateCircuitBreaker = class {
+  entries = /* @__PURE__ */ new Map();
+  keyOf(id) {
+    return id.length <= 160 ? id : `sha256:${sha256Hex(id)}`;
+  }
+  isCooling(id, nowMs = Date.now()) {
+    const entry = this.entries.get(this.keyOf(id));
+    return entry !== void 0 && entry.cooldownUntil > nowMs;
+  }
+  remainingMs(id, nowMs = Date.now()) {
+    const entry = this.entries.get(this.keyOf(id));
+    if (entry === void 0) {
+      return 0;
+    }
+    return Math.max(0, entry.cooldownUntil - nowMs);
+  }
+  recordSuccess(id, headers, nowMs = Date.now()) {
+    const key = this.keyOf(id);
+    if (shouldProactivelyCooldown(headers)) {
+      const delay = parseRateLimitDelayMs(headers, "", nowMs) || DEFAULT_COOLDOWN_MS;
+      this.setEntry(key, { failures: 0, cooldownUntil: nowMs + delay });
+      return;
+    }
+    this.entries.delete(key);
+  }
+  recordFailure(id, _status, headers, bodyText = "", nowMs = Date.now()) {
+    const key = this.keyOf(id);
+    const prev = this.entries.get(key);
+    const failures = (prev?.failures ?? 0) + 1;
+    const expDelay = Math.min(
+      DEFAULT_COOLDOWN_MS * 2 ** Math.min(failures - 1, 4),
+      MAX_COOLDOWN_MS
+    );
+    const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
+    const delay = Math.max(expDelay, explicitDelay);
+    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
+    return delay;
+  }
+  order(items, idOf, nowMs = Date.now()) {
+    const ready = [];
+    const cooling = [];
+    for (const item of items) {
+      const entry = this.entries.get(this.keyOf(idOf(item)));
+      if (entry === void 0 || entry.cooldownUntil <= nowMs) {
+        ready.push(item);
+      } else {
+        cooling.push({ item, until: entry.cooldownUntil });
+      }
+    }
+    cooling.sort((a, b) => a.until - b.until);
+    return [...ready, ...cooling.map((c) => c.item)];
+  }
+  earliestCooldownMs(items, idOf, nowMs = Date.now()) {
+    if (items.length === 0) {
+      return 0;
+    }
+    let earliest = Infinity;
+    for (const item of items) {
+      const rem = this.remainingMs(idOf(item), nowMs);
+      if (rem === 0) {
+        return 0;
+      }
+      if (rem < earliest) {
+        earliest = rem;
+      }
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
+  }
+  clear() {
+    this.entries.clear();
+  }
+  setEntry(id, entry) {
+    if (!this.entries.has(id) && this.entries.size >= BREAKER_MAX_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== void 0) {
+        this.entries.delete(oldest);
+      }
+    }
+    this.entries.set(id, entry);
+  }
+};
 
 // src/protocol/anthropic-betas.ts
 var TOOL_BETAS = {
@@ -14559,6 +14745,10 @@ var DEFAULT_ZEN = "https://opencode.ai/zen";
 var DEFAULT_GO = "https://opencode.ai/zen/go";
 var DEFAULT_ANONYMOUS = "https://opencode.ai/inference";
 var ANONYMOUS_TOKEN = "public";
+function candidateId(c) {
+  const keyTag = sha256Hex(c.key).slice(0, 12);
+  return `${c.kind}|${c.baseURL}|${keyTag}|${c.modelOverride ?? ""}`;
+}
 function parseCandidateKeys(raw) {
   if (raw === void 0 || raw === "") return [];
   return raw.split(/[,\n]/).map((k) => k.trim()).filter(Boolean);
@@ -14580,14 +14770,25 @@ function collectCandidates(env, requestedModel = "") {
   const isBuiltinFree = BUILTIN_FREE_MODELS.includes(cleanRequested);
   const isFreeAlias = ocModel !== void 0 && ocModel.toLowerCase() !== cleanRequested;
   const isFree = isKiloNative || cleanRequested.includes("free") || isBuiltinFree || isGroupAlias(cleanRequested) || isFreeAlias;
-  const kiloCandidates = kiloFallbackChain(requestedModel).map(
-    (modelOverride) => ({
+  const kiloKeys = parseCandidateKeys(env.KILO_API_KEYS);
+  const kiloChain = kiloFallbackChain(requestedModel);
+  const kiloCandidates = [];
+  for (const modelOverride of kiloChain) {
+    for (const key of kiloKeys) {
+      kiloCandidates.push({
+        kind: "kilo",
+        baseURL: kiloBase,
+        key,
+        modelOverride
+      });
+    }
+    kiloCandidates.push({
       kind: "kilo",
       baseURL: kiloBase,
       key: KILO_ANONYMOUS_TOKEN,
       modelOverride
-    })
-  );
+    });
+  }
   const ocAnonCandidate = {
     kind: "opencode",
     baseURL: anonBase,
@@ -14631,7 +14832,8 @@ function prepareCandidateRequest(candidate, protocol, payload, ids, clientWantsS
         protocol,
         payload,
         clientWantsStream,
-        candidate.baseURL
+        candidate.baseURL,
+        candidate.key
       ),
       upstreamProtocol: "chat",
       alias: ""
@@ -14661,6 +14863,7 @@ function prepareCandidateRequest(candidate, protocol, payload, ids, clientWantsS
 
 // src/worker/unlimited.ts
 var workerGuardInstance;
+var workerBreaker = new CandidateCircuitBreaker();
 function getWorkerGuard() {
   if (workerGuardInstance === void 0) {
     workerGuardInstance = new UnlimitedGuard(DEFAULT_AAAA_POOL, "worker");
@@ -14691,18 +14894,30 @@ async function handleWorkerHop(fetchImpl = fetch) {
     blacklisted_count: snap.blacklist.length
   };
 }
-async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, corsHeaders, fetchImpl = fetch) {
+async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, corsHeaders, fetchImpl = fetch, options) {
   const guard = getWorkerGuard();
+  const nowFn = options?.nowFn ?? Date.now;
+  const sleepFn = options?.sleepFn ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const requestedModel = typeof payload["model"] === "string" ? payload["model"] : "beam-free";
   const clientWantsStream = boolAt(payload, "stream") === true;
-  const candidates = collectCandidates(env, requestedModel);
+  const rawCandidates = collectCandidates(env, requestedModel);
+  const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
+  if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
+    const waitMs = computeJitteredWaitMs(earliest);
+    if (waitMs > 0) {
+      await sleepFn(waitMs);
+    }
+  }
+  const ordered = workerBreaker.order(rawCandidates, candidateId, nowFn());
+  const maxHops = Math.max(MAX_HOP_TRIES, ordered.length) - 1;
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
     const activeIDs = attempt === 1 ? initialIDs : lane.ids;
-    const candidate = candidates[(attempt - 1) % candidates.length] ?? {
+    const candidate = ordered[(attempt - 1) % ordered.length] ?? {
       kind: "opencode",
       baseURL: "https://opencode.ai/inference",
       key: "public"
     };
+    const cid = candidateId(candidate);
     const { request, upstreamProtocol, alias } = prepareCandidateRequest(
       candidate,
       protocol,
@@ -14716,6 +14931,7 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     ) : { method: "POST", headers: request.headers, body: request.body };
     const response2 = await fetchImpl(request.url, init);
     if (response2.status >= 200 && response2.status < 300) {
+      workerBreaker.recordSuccess(cid, response2.headers, nowFn());
       const normalized = await normalizeUnlimitedResponse(
         response2,
         upstreamProtocol,
@@ -14732,7 +14948,12 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     }
     const errorText = await response2.text();
     const isAnon = candidate.key === "public" || candidate.key === "public-token";
-    const shouldRotate = isQuotaWall(response2.status, errorText) || response2.status === 404 || isAnon && (response2.status === 400 || response2.status === 401 || response2.status === 403);
+    const quotaHit = isQuotaWall(response2.status, errorText);
+    const shouldCooldown = quotaHit || response2.status >= 500 || response2.status === 404 && candidate.modelOverride !== void 0 || (isAnon || candidate.kind === "kilo") && (response2.status === 401 || response2.status === 403);
+    const shouldRotate = shouldCooldown || response2.status === 404 || (isAnon || candidate.kind === "kilo") && response2.status === 400;
+    if (shouldCooldown) {
+      workerBreaker.recordFailure(cid, response2.status, response2.headers, errorText, nowFn());
+    }
     const rebuilt = new Response(errorText, {
       status: response2.status,
       headers: response2.headers
@@ -14740,9 +14961,10 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     return {
       status: shouldRotate ? 429 : response2.status,
       bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
+      burnEdge: candidate.kind === "opencode",
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge }
     };
-  });
+  }, maxHops);
   const { response, ids, edge } = guarded.value;
   const headers = new Headers(response.headers);
   headers.set("x-request-id", ids.request);

@@ -17,6 +17,7 @@ export interface UpstreamOutcome {
   stream: AsyncIterable<Uint8Array>;
   alias: string;
   shaped: boolean;
+  upstreamProtocol?: Protocol | undefined;
 }
 
 // handleCompletion serves one completion request. It routes the request to
@@ -127,6 +128,7 @@ export async function handleCompletion(
       return;
     }
 
+    const upstreamProtocol = outcome.upstreamProtocol ?? route.protocol;
     if (stream) {
       gateway.metrics.enterStream();
       response.writeHead(200, {
@@ -136,7 +138,7 @@ export async function handleCompletion(
         "x-request-id": ids.request,
       });
       const delivered = await deliverStream(
-        route.protocol,
+        upstreamProtocol,
         protocol,
         outcome,
         model,
@@ -158,7 +160,7 @@ export async function handleCompletion(
     }
 
     const delivered = await deliverResponse(
-      route.protocol,
+      upstreamProtocol,
       protocol,
       outcome,
       model,
@@ -226,7 +228,12 @@ async function callUpstream(
     meta.anonymous = true;
     meta.channel = "anonymous";
     if (result.response !== undefined && result.response.status < 300) {
-      return { ...result.response, alias: result.alias, shaped: result.shaped };
+      return {
+        ...result.response,
+        alias: result.alias,
+        shaped: result.shaped,
+        upstreamProtocol: result.upstreamProtocol,
+      };
     }
   }
   const tiers = route.keyTiers.length > 0 ? route.keyTiers : [route.tier];

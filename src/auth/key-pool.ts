@@ -80,6 +80,17 @@ export class KeyPool {
     node.cooldownUntil = 0;
   }
 
+  // markCooldown puts a key into proactive cooldown without incrementing failures.
+  markCooldown(
+    node: KeyNode,
+    delayMs: number,
+    now: number = Date.now(),
+  ): void {
+    if (delayMs > 0) {
+      node.cooldownUntil = now + delayMs;
+    }
+  }
+
   // markFailure cools a key down after an error or a 401, 403, 429 or 5xx
   // response; any other response leaves it untouched. The cooldown doubles
   // with each consecutive failure, from the base cooldown up to eight times
@@ -108,6 +119,25 @@ export class KeyPool {
       delay = retryAfter;
     }
     node.cooldownUntil = now + delay;
+  }
+
+  // earliestCooldownRemainingMs returns 0 when any key is ready (or the pool
+  // is empty), otherwise the shortest remaining cooldown in milliseconds.
+  earliestCooldownRemainingMs(now: number = Date.now()): number {
+    if (this.nodes.length === 0) {
+      return 0;
+    }
+    let earliest = Infinity;
+    for (const node of this.nodes) {
+      const remaining = Math.max(0, node.cooldownUntil - now);
+      if (remaining === 0) {
+        return 0;
+      }
+      if (remaining < earliest) {
+        earliest = remaining;
+      }
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
   }
 }
 

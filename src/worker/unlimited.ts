@@ -2,10 +2,14 @@ import type { Protocol } from "../types/config.js";
 import type { RequestIDs } from "../protocol/identity.js";
 import { boolAt } from "../protocol/json-util.js";
 import {
+  CandidateCircuitBreaker,
   DEFAULT_AAAA_POOL,
+  MAX_BOUNDED_WAIT_MS,
+  MAX_HOP_TRIES,
   UnlimitedGuard,
   buildDoctorReport,
   buildEdgeFetchInit,
+  computeJitteredWaitMs,
   isQuotaWall,
   normalizeUnlimitedResponse,
   resolveEdgePool,
@@ -16,6 +20,7 @@ import type {
   WorkerCandidateEnv,
 } from "./unlimited-candidates.js";
 import {
+  candidateId,
   collectCandidates,
   prepareCandidateRequest,
 } from "./unlimited-candidates.js";
@@ -36,12 +41,21 @@ export interface HopResponse {
 }
 
 let workerGuardInstance: UnlimitedGuard | undefined;
+const workerBreaker = new CandidateCircuitBreaker();
 
 export function getWorkerGuard(): UnlimitedGuard {
   if (workerGuardInstance === undefined) {
     workerGuardInstance = new UnlimitedGuard(DEFAULT_AAAA_POOL, "worker");
   }
   return workerGuardInstance;
+}
+
+export function getWorkerCircuitBreaker(): CandidateCircuitBreaker {
+  return workerBreaker;
+}
+
+export function resetWorkerCircuitBreaker(): void {
+  workerBreaker.clear();
 }
 
 export async function handleWorkerDoctor(
@@ -74,8 +88,13 @@ export async function handleWorkerHop(
   };
 }
 
+export interface ForwardUnlimitedOptions {
+  sleepFn?: (ms: number) => Promise<void>;
+  nowFn?: () => number;
+}
+
 // forwardWithUnlimitedGuard sends the completion request through the
-// self-healing guard, rotating across candidates on quota wall or 404.
+// self-healing guard, rotating across candidates on quota wall, 404, or 5xx.
 export async function forwardWithUnlimitedGuard(
   env: WorkerUnlimitedEnv,
   protocol: Protocol,
@@ -83,20 +102,37 @@ export async function forwardWithUnlimitedGuard(
   initialIDs: RequestIDs,
   corsHeaders: Record<string, string>,
   fetchImpl: typeof fetch = fetch,
+  options?: ForwardUnlimitedOptions,
 ): Promise<Response> {
   const guard = getWorkerGuard();
+  const nowFn = options?.nowFn ?? Date.now;
+  const sleepFn =
+    options?.sleepFn ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const requestedModel =
     typeof payload["model"] === "string" ? payload["model"] : "beam-free";
   const clientWantsStream = boolAt(payload, "stream") === true;
-  const candidates = collectCandidates(env, requestedModel);
+  const rawCandidates = collectCandidates(env, requestedModel);
+
+  const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
+  if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
+    const waitMs = computeJitteredWaitMs(earliest);
+    if (waitMs > 0) {
+      await sleepFn(waitMs);
+    }
+  }
+
+  const ordered = workerBreaker.order(rawCandidates, candidateId, nowFn());
+  const maxHops = Math.max(MAX_HOP_TRIES, ordered.length) - 1;
 
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
     const activeIDs = attempt === 1 ? initialIDs : lane.ids;
-    const candidate = candidates[(attempt - 1) % candidates.length] ?? {
+    const candidate = ordered[(attempt - 1) % ordered.length] ?? {
       kind: "opencode" as const,
       baseURL: "https://opencode.ai/inference",
       key: "public",
     };
+    const cid = candidateId(candidate);
 
     const { request, upstreamProtocol, alias } = prepareCandidateRequest(
       candidate,
@@ -115,6 +151,7 @@ export async function forwardWithUnlimitedGuard(
 
     const response = await fetchImpl(request.url, init);
     if (response.status >= 200 && response.status < 300) {
+      workerBreaker.recordSuccess(cid, response.headers, nowFn());
       const normalized = await normalizeUnlimitedResponse(
         response,
         upstreamProtocol,
@@ -133,13 +170,20 @@ export async function forwardWithUnlimitedGuard(
     const isAnon =
       candidate.key === "public" ||
       candidate.key === "public-token";
+    const quotaHit = isQuotaWall(response.status, errorText);
+    const shouldCooldown =
+      quotaHit ||
+      response.status >= 500 ||
+      (response.status === 404 && candidate.modelOverride !== undefined) ||
+      ((isAnon || candidate.kind === "kilo") &&
+        (response.status === 401 || response.status === 403));
     const shouldRotate =
-      isQuotaWall(response.status, errorText) ||
+      shouldCooldown ||
       response.status === 404 ||
-      (isAnon &&
-        (response.status === 400 ||
-          response.status === 401 ||
-          response.status === 403));
+      ((isAnon || candidate.kind === "kilo") && response.status === 400);
+    if (shouldCooldown) {
+      workerBreaker.recordFailure(cid, response.status, response.headers, errorText, nowFn());
+    }
     const rebuilt = new Response(errorText, {
       status: response.status,
       headers: response.headers,
@@ -147,9 +191,10 @@ export async function forwardWithUnlimitedGuard(
     return {
       status: shouldRotate ? 429 : response.status,
       bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
+      burnEdge: candidate.kind === "opencode",
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge },
     };
-  });
+  }, maxHops);
 
   const { response, ids, edge } = guarded.value;
   const headers = new Headers(response.headers);

@@ -33,3 +33,14 @@ export {
   normalizeUnlimitedResponse,
   resolveOpenCodeFreeModel,
 } from "./kilo.js";
+export {
+  CandidateCircuitBreaker,
+  DEFAULT_COOLDOWN_MS,
+  MAX_BOUNDED_WAIT_MS,
+  MAX_COOLDOWN_MS,
+  MAX_EXPLICIT_DELAY_MS,
+  computeJitteredWaitMs,
+  parseRateLimitDelayMs,
+  peekErrorBody,
+  shouldProactivelyCooldown,
+} from "./rate-limit.js";

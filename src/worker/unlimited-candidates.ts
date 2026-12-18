@@ -14,6 +14,7 @@ import {
 import { prepareAnonymousBody } from "../protocol/tools.js";
 import { buildUpstreamRequest } from "../protocol/upstream-request.js";
 import { convertRequest } from "../protocol/convert.js";
+import { sha256Hex } from "../protocol/sha256.js";
 
 const DEFAULT_ZEN = "https://opencode.ai/zen";
 const DEFAULT_GO = "https://opencode.ai/zen/go";
@@ -30,10 +31,16 @@ export interface UpstreamCandidate {
 export interface WorkerCandidateEnv {
   OPENCODE_GO_KEYS?: string;
   OPENCODE_ZEN_KEYS?: string;
+  KILO_API_KEYS?: string;
   UPSTREAM_GO?: string;
   UPSTREAM_ZEN?: string;
   UPSTREAM_ANONYMOUS?: string;
   UPSTREAM_KILO?: string;
+}
+
+export function candidateId(c: UpstreamCandidate): string {
+  const keyTag = sha256Hex(c.key).slice(0, 12);
+  return `${c.kind}|${c.baseURL}|${keyTag}|${c.modelOverride ?? ""}`;
 }
 
 export function parseCandidateKeys(raw: string | undefined): string[] {
@@ -74,14 +81,25 @@ export function collectCandidates(
     isGroupAlias(cleanRequested) ||
     isFreeAlias;
 
-  const kiloCandidates: UpstreamCandidate[] = kiloFallbackChain(requestedModel).map(
-    (modelOverride) => ({
+  const kiloKeys = parseCandidateKeys(env.KILO_API_KEYS);
+  const kiloChain = kiloFallbackChain(requestedModel);
+  const kiloCandidates: UpstreamCandidate[] = [];
+  for (const modelOverride of kiloChain) {
+    for (const key of kiloKeys) {
+      kiloCandidates.push({
+        kind: "kilo",
+        baseURL: kiloBase,
+        key,
+        modelOverride,
+      });
+    }
+    kiloCandidates.push({
       kind: "kilo",
       baseURL: kiloBase,
       key: KILO_ANONYMOUS_TOKEN,
       modelOverride,
-    }),
-  );
+    });
+  }
   const ocAnonCandidate: UpstreamCandidate = {
     kind: "opencode",
     baseURL: anonBase,
@@ -150,6 +168,7 @@ export function prepareCandidateRequest(
         payload,
         clientWantsStream,
         candidate.baseURL,
+        candidate.key,
       ),
       upstreamProtocol: "chat",
       alias: "",

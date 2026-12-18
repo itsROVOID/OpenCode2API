@@ -27,20 +27,27 @@ export interface GuardAttemptResult<T> {
   readonly status: number;
   readonly bodyPreview: string;
   readonly value: T;
+  readonly burnEdge?: boolean;
 }
 
-// isQuotaWall detects OpenCode's free usage wall from HTTP status and/or
-// response text (matches zen-guard.sh QuotaExceeded & Free usage limit checks).
+// isQuotaWall detects OpenCode's free/paid usage walls from HTTP status and/or
+// response text (matches zen-guard.sh and OpenCode v2 FreeUsageLimitError/GoUsageLimitError).
 export function isQuotaWall(status: number, bodyText: string): boolean {
-  if (status === 429) {
+  if (status === 429 || status === 402 || status === 529) {
     return true;
   }
   const lower = bodyText.toLowerCase();
   if (
     lower.includes("quotaexceeded") ||
     lower.includes("free usage limit reached") ||
+    lower.includes("freeusagelimiterror") ||
+    lower.includes("gousagelimiterror") ||
     lower.includes("freetiererror") ||
-    lower.includes("rate_limit_exceeded")
+    lower.includes("rate_limit_exceeded") ||
+    lower.includes("rate_limit_error") ||
+    lower.includes("rate limit exceeded") ||
+    lower.includes("creditlimitexceeded") ||
+    lower.includes("account budget exceeded")
   ) {
     return true;
   }
@@ -159,9 +166,10 @@ export class UnlimitedGuard {
   }
 
   // executeWithGuard runs an upstream attempt and automatically hops up to
-  // MAX_HOP_TRIES times when a quota wall is encountered.
+  // maxAttempts times when a quota wall is encountered.
   async executeWithGuard<T>(
     attemptFn: (lane: LaneIdentity, attempt: number) => Promise<GuardAttemptResult<T>>,
+    maxAttempts: number = MAX_HOP_TRIES,
   ): Promise<GuardAttemptResult<T>> {
     let lane = this.current();
     let lastResult = await attemptFn(lane, 1);
@@ -169,9 +177,9 @@ export class UnlimitedGuard {
       return lastResult;
     }
     let tries = 0;
-    while (tries < MAX_HOP_TRIES) {
+    while (tries < maxAttempts) {
       tries += 1;
-      lane = this.hop(this.pool, true);
+      lane = this.hop(this.pool, lastResult.burnEdge ?? true);
       lastResult = await attemptFn(lane, tries + 1);
       if (!isQuotaWall(lastResult.status, lastResult.bodyPreview)) {
         return lastResult;

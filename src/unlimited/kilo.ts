@@ -170,13 +170,14 @@ export function kiloFallbackChain(raw: string): string[] {
 }
 
 // buildKiloUpstreamRequest formats an OpenAI-compatible request for the
-// keyless Kilo Free Gateway.
+// Kilo Gateway (using an explicit API key when provided, or the anonymous token).
 export function buildKiloUpstreamRequest(
   kiloModel: string,
   protocol: Protocol,
   payload: Record<string, unknown>,
   stream: boolean,
   baseURL: string = KILO_GATEWAY_BASE,
+  apiKey: string = KILO_ANONYMOUS_TOKEN,
 ): UpstreamRequest {
   const converted =
     protocol === "chat" || protocol === "systemone"
@@ -188,7 +189,7 @@ export function buildKiloUpstreamRequest(
     stream,
   };
   const headers = new Headers({
-    Authorization: `Bearer ${KILO_ANONYMOUS_TOKEN}`,
+    Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
     Accept: stream ? "text/event-stream" : "application/json",
     "User-Agent": V2_USER_AGENT,
