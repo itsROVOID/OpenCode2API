@@ -15,6 +15,24 @@ export interface ModelMetadata {
   structuredOutput: boolean;
   inputModalities: string[];
   outputModalities: string[];
+  temperature?: boolean | undefined;
+  attachment?: boolean | undefined;
+  reasoningEfforts?: string[] | undefined;
+  capabilities?: Record<string, unknown> | undefined;
+  name?: string | undefined;
+  description?: string | undefined;
+  family?: string | undefined;
+  canonicalId?: string | undefined;
+  openWeights?: boolean | undefined;
+  knowledge?: string | undefined;
+  releaseDate?: string | undefined;
+  lastUpdated?: string | undefined;
+  cost?: Record<string, unknown> | undefined;
+  api?: Record<string, unknown> | undefined;
+  recommendedApi?: string | undefined;
+  type?: string | undefined;
+  status?: string | undefined;
+  interleaved?: unknown;
 }
 
 // AnonymousDecision explains whether a model may be served on the anonymous

@@ -14253,6 +14253,60 @@ var KILO_DEFAULT_CHAIN = [
   "stealth/glyph-cluster",
   "openrouter/free"
 ];
+var KILO_MULTIMODAL_MODELS = /* @__PURE__ */ new Set([
+  "stealth/crouton-alpha",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free"
+]);
+var KILO_MULTIMODAL_CHAIN = [
+  "stealth/crouton-alpha",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free"
+];
+var MULTIMODAL_PART_TYPES = /* @__PURE__ */ new Set([
+  "image_url",
+  "input_image",
+  "image",
+  "input_audio",
+  "audio",
+  "video_url",
+  "input_video",
+  "video",
+  "file",
+  "input_file",
+  "document"
+]);
+function containsMultimodalPart(value) {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const rec = item;
+    const type = typeof rec["type"] === "string" ? rec["type"].toLowerCase() : "";
+    if (MULTIMODAL_PART_TYPES.has(type)) {
+      return true;
+    }
+    if (type === "tool_result" && containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+    if (containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+  }
+  return false;
+}
+function hasMultimodalContent(payload) {
+  if (containsMultimodalPart(payload["messages"])) {
+    return true;
+  }
+  if (containsMultimodalPart(payload["input"])) {
+    return true;
+  }
+  return false;
+}
 var KILO_EQUIVALENTS = {
   "beam-free": "stealth/crouton-alpha",
   "reflection/beam-free": "stealth/crouton-alpha",
@@ -14335,19 +14389,22 @@ function resolveOpenCodeFreeModel(raw) {
   const clean = stripModelDecorators(raw);
   return OPENCODE_FREE_EQUIVALENTS[clean] ?? clean;
 }
-function kiloFallbackChain(raw) {
+function kiloFallbackChain(raw, requireMultimodal = false) {
   const clean = stripModelDecorators(raw);
   const chain = [];
   if (isKiloModelId(raw)) {
-    chain.push(clean);
+    if (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(clean)) {
+      chain.push(clean);
+    }
   } else {
     const mapped = KILO_EQUIVALENTS[clean];
-    if (mapped !== void 0) {
+    if (mapped !== void 0 && (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(mapped))) {
       chain.push(mapped);
     }
   }
   if (isGroupAlias(clean) || clean === "" || clean in KILO_EQUIVALENTS) {
-    for (const fallback of KILO_DEFAULT_CHAIN) {
+    const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
+    for (const fallback of pool) {
       if (!chain.includes(fallback)) {
         chain.push(fallback);
       }
@@ -14789,7 +14846,7 @@ function parseCandidateKeys(raw) {
   if (raw === void 0 || raw === "") return [];
   return raw.split(/[,\n]/).map((k) => k.trim()).filter(Boolean);
 }
-function collectCandidates(env, requestedModel = "") {
+function collectCandidates(env, requestedModel = "", requireMultimodal = false) {
   const goKeys = parseCandidateKeys(env.OPENCODE_GO_KEYS);
   const zenKeys = parseCandidateKeys(env.OPENCODE_ZEN_KEYS);
   const goBase = env.UPSTREAM_GO ?? DEFAULT_GO;
@@ -14807,7 +14864,7 @@ function collectCandidates(env, requestedModel = "") {
   const isFreeAlias = ocModel !== void 0 && ocModel.toLowerCase() !== cleanRequested;
   const isFree = isKiloNative || cleanRequested.includes("free") || isBuiltinFree || isGroupAlias(cleanRequested) || isFreeAlias;
   const kiloKeys = parseCandidateKeys(env.KILO_API_KEYS);
-  const kiloChain = kiloFallbackChain(requestedModel);
+  const kiloChain = kiloFallbackChain(requestedModel, requireMultimodal);
   const kiloCandidates = [];
   for (const modelOverride of kiloChain) {
     for (const key of kiloKeys) {
@@ -14936,7 +14993,8 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
   const sleepFn = options?.sleepFn ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const requestedModel = typeof payload["model"] === "string" ? payload["model"] : "beam-free";
   const clientWantsStream = boolAt(payload, "stream") === true;
-  const rawCandidates = collectCandidates(env, requestedModel);
+  const requireMultimodal = hasMultimodalContent(payload);
+  const rawCandidates = collectCandidates(env, requestedModel, requireMultimodal);
   const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
   if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
     const waitMs = computeJitteredWaitMs(earliest);
@@ -16334,7 +16392,7 @@ function handleAdminApiKeys(env, corsHeaders) {
 }
 
 // src/proxy/model-metadata.ts
-function normalizeModalities(value) {
+function normalizeModalities(value, preserveNonText = false) {
   if (!Array.isArray(value)) {
     return ["text"];
   }
@@ -16367,7 +16425,10 @@ function normalizeModalities(value) {
       result.push(canonical);
     }
   }
-  if (!seen.has("text")) {
+  if (result.length === 0) {
+    return ["text"];
+  }
+  if (!preserveNonText && !seen.has("text")) {
     result.unshift("text");
   }
   return result;
@@ -16405,22 +16466,48 @@ function parseMetadata(model) {
   }
   if (isPlainObject(modalities)) {
     parsed.inputModalities = normalizeModalities(modalities["input"]);
-    parsed.outputModalities = normalizeModalities(modalities["output"]);
+    parsed.outputModalities = normalizeModalities(modalities["output"], true);
   } else if (isPlainObject(architecture)) {
     parsed.inputModalities = normalizeModalities(architecture["input_modalities"]);
-    parsed.outputModalities = normalizeModalities(architecture["output_modalities"]);
+    parsed.outputModalities = normalizeModalities(architecture["output_modalities"], true);
   } else if (Array.isArray(model["input_modalities"])) {
     parsed.inputModalities = normalizeModalities(model["input_modalities"]);
+  } else if (isPlainObject(capabilities) && isPlainObject(capabilities["input"])) {
+    const capInput = Object.entries(capabilities["input"]).filter(([, supported]) => supported === true).map(([name]) => name);
+    if (capInput.length > 0) {
+      parsed.inputModalities = normalizeModalities(capInput);
+    }
   }
   const hasToolParam = supportedParams.some((p) => p === "tools" || p === "tool_choice");
   const hasReasoningParam = supportedParams.some((p) => p === "reasoning" || p === "include_reasoning");
   const hasStructuredParam = supportedParams.some((p) => p === "structured_outputs" || p === "response_format");
   const toolsSupported = isPlainObject(capabilities) && isPlainObject(capabilities["tools"]) && capabilities["tools"]["supported"] === true;
-  const reasoningSupported = isPlainObject(capabilities) && isPlainObject(capabilities["reasoning"]) && capabilities["reasoning"]["supported"] === true;
+  const reasoningObj = isPlainObject(capabilities) && isPlainObject(capabilities["reasoning"]) ? capabilities["reasoning"] : void 0;
+  const reasoningSupported = reasoningObj?.["supported"] === true;
   const structuredSupported = isPlainObject(capabilities) && capabilities["structured_output"] === true;
   parsed.toolCall = model["tool_call"] === true || toolsSupported || hasToolParam;
   parsed.reasoning = model["reasoning"] === true || reasoningSupported || hasReasoningParam;
   parsed.structuredOutput = model["structured_output"] === true || structuredSupported || hasStructuredParam;
+  if (isPlainObject(capabilities)) {
+    parsed.capabilities = { ...capabilities };
+    if (typeof capabilities["temperature"] === "boolean") {
+      parsed.temperature = capabilities["temperature"];
+    }
+    if (typeof capabilities["attachment"] === "boolean") {
+      parsed.attachment = capabilities["attachment"];
+    }
+  }
+  if (parsed.temperature === void 0 && typeof model["temperature"] === "boolean") {
+    parsed.temperature = model["temperature"];
+  }
+  if (parsed.attachment === void 0 && typeof model["attachment"] === "boolean") {
+    parsed.attachment = model["attachment"];
+  }
+  const efforts = extractReasoningEfforts(reasoningObj, model["reasoning_options"]);
+  if (efforts.length > 0) {
+    parsed.reasoningEfforts = efforts;
+  }
+  copyDescriptorFields(parsed, model);
   return parsed;
 }
 function detectProtocolFromModel(model) {
@@ -16531,7 +16618,8 @@ function formatModelEntry(id, metadata, protocol = "chat", ownedBy = "opencode",
   const hasAudio = inputModalities.includes("audio");
   const hasVideo = inputModalities.includes("video");
   const hasPdf = inputModalities.includes("pdf");
-  const hasAttachment = hasVision || hasAudio || hasVideo || hasPdf;
+  const hasFile = inputModalities.includes("file");
+  const hasAttachment = metadata.attachment === true || hasVision || hasAudio || hasVideo || hasPdf || hasFile;
   const entry = {
     id,
     object: "model",
@@ -16564,25 +16652,31 @@ function formatModelEntry(id, metadata, protocol = "chat", ownedBy = "opencode",
     output_modalities: outputModalities,
     tokenizer: "Other"
   };
+  const baseCaps = isPlainObject(metadata.capabilities) ? metadata.capabilities : {};
+  const baseTools = isPlainObject(baseCaps["tools"]) ? baseCaps["tools"] : {};
+  const baseReasoning = isPlainObject(baseCaps["reasoning"]) ? baseCaps["reasoning"] : {};
   const capabilitiesObj = {
-    tools: { supported: metadata.toolCall },
-    reasoning: { supported: metadata.reasoning },
+    ...baseCaps,
+    tools: { ...baseTools, supported: metadata.toolCall },
+    reasoning: { ...baseReasoning, supported: metadata.reasoning },
     structured_output: metadata.structuredOutput,
-    temperature: true,
+    temperature: metadata.temperature ?? true,
     attachment: hasAttachment,
     input: {
-      text: true,
+      text: inputModalities.includes("text"),
       image: hasVision,
       audio: hasAudio,
       video: hasVideo,
-      pdf: hasPdf
-    }
+      pdf: hasPdf,
+      ...hasFile ? { file: true } : {}
+    },
+    output: Object.fromEntries(outputModalities.map((m) => [m, true]))
   };
   entry["capabilities"] = capabilitiesObj;
   if (metadata.reasoning) {
     entry["reasoning"] = true;
     entry["supports_reasoning"] = true;
-    entry["reasoning_efforts"] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+    entry["reasoning_efforts"] = metadata.reasoningEfforts && metadata.reasoningEfforts.length > 0 ? metadata.reasoningEfforts : ["minimal", "low", "medium", "high", "xhigh", "max"];
   }
   if (metadata.toolCall) entry["tool_call"] = true;
   if (metadata.structuredOutput) entry["structured_output"] = true;
@@ -16591,6 +16685,7 @@ function formatModelEntry(id, metadata, protocol = "chat", ownedBy = "opencode",
     entry["supports_images"] = true;
   }
   if (hasAttachment) entry["attachment"] = true;
+  applyDescriptorFields(entry, metadata);
   entry["native_protocol"] = protocol;
   entry["supported_endpoints"] = [
     "/v1/chat/completions",
@@ -16598,6 +16693,64 @@ function formatModelEntry(id, metadata, protocol = "chat", ownedBy = "opencode",
     "/v1/messages"
   ];
   return entry;
+}
+function extractReasoningEfforts(reasoningObj, reasoningOptions) {
+  const fromCap = reasoningObj?.["effort"];
+  if (Array.isArray(fromCap)) {
+    return fromCap.filter((v) => typeof v === "string" && v !== "");
+  }
+  if (Array.isArray(reasoningOptions)) {
+    for (const opt of reasoningOptions) {
+      if (isPlainObject(opt) && opt["type"] === "effort" && Array.isArray(opt["values"])) {
+        return opt["values"].filter((v) => typeof v === "string" && v !== "");
+      }
+    }
+  }
+  return [];
+}
+function copyDescriptorFields(target, model) {
+  const strMap = [
+    ["name", "name"],
+    ["description", "description"],
+    ["family", "family"],
+    ["canonicalId", "canonical_id"],
+    ["knowledge", "knowledge"],
+    ["releaseDate", "release_date"],
+    ["lastUpdated", "last_updated"],
+    ["recommendedApi", "recommended_api"],
+    ["type", "type"],
+    ["status", "status"]
+  ];
+  for (const [dest, src] of strMap) {
+    const val = stringAt(model, src);
+    if (val !== "") {
+      target[dest] = val;
+    }
+  }
+  if (!target.canonicalId) {
+    const alt = stringAt(model, "canonical_model_id");
+    if (alt !== "") target.canonicalId = alt;
+  }
+  if (typeof model["open_weights"] === "boolean") target.openWeights = model["open_weights"];
+  if (isPlainObject(model["cost"])) target.cost = model["cost"];
+  if (isPlainObject(model["api"])) target.api = model["api"];
+  if (model["interleaved"] !== void 0) target.interleaved = model["interleaved"];
+}
+function applyDescriptorFields(entry, metadata) {
+  if (metadata.name) entry["name"] = metadata.name;
+  if (metadata.description) entry["description"] = metadata.description;
+  if (metadata.family) entry["family"] = metadata.family;
+  if (metadata.canonicalId) entry["canonical_id"] = metadata.canonicalId;
+  if (typeof metadata.openWeights === "boolean") entry["open_weights"] = metadata.openWeights;
+  if (metadata.knowledge) entry["knowledge"] = metadata.knowledge;
+  if (metadata.releaseDate) entry["release_date"] = metadata.releaseDate;
+  if (metadata.lastUpdated) entry["last_updated"] = metadata.lastUpdated;
+  if (metadata.cost) entry["cost"] = metadata.cost;
+  if (metadata.api) entry["api"] = metadata.api;
+  if (metadata.recommendedApi) entry["recommended_api"] = metadata.recommendedApi;
+  if (metadata.type) entry["type"] = metadata.type;
+  if (metadata.status) entry["status"] = metadata.status;
+  if (metadata.interleaved !== void 0) entry["interleaved"] = metadata.interleaved;
 }
 function intOrZero(value) {
   return typeof value === "number" ? Math.trunc(value) : 0;
@@ -16689,14 +16842,72 @@ var BUILTIN_METADATA = {
     reasoning: true,
     structuredOutput: true
   },
+  "mimo-v2.6-flash-free": {
+    contextWindow: 2e5,
+    maxInput: 168e3,
+    maxOutput: 32e3,
+    inputModalities: ["text", "image", "audio", "video"],
+    toolCall: true,
+    reasoning: true,
+    structuredOutput: false
+  },
+  "deepseek-v4.1-flash-free": {
+    contextWindow: 2e5,
+    maxInput: 168e3,
+    maxOutput: 32e3,
+    inputModalities: ["text", "image"],
+    toolCall: true,
+    reasoning: true,
+    structuredOutput: true,
+    reasoningEfforts: ["low", "high", "max"]
+  },
   "deepseek-v4.1-flash": {
     contextWindow: 1e6,
     maxInput: 872e3,
     maxOutput: 128e3,
-    inputModalities: ["text"],
+    inputModalities: ["text", "image"],
     toolCall: true,
     reasoning: true,
     structuredOutput: true
+  },
+  "hy4-flash-free": {
+    contextWindow: 2e5,
+    maxInput: 168e3,
+    maxOutput: 32e3,
+    inputModalities: ["text", "image"],
+    toolCall: true,
+    reasoning: true,
+    structuredOutput: false
+  },
+  "subq-savant-1.4-free": {
+    contextWindow: 2e5,
+    maxInput: 168e3,
+    maxOutput: 32e3,
+    inputModalities: ["text", "image", "pdf"],
+    toolCall: true,
+    reasoning: true,
+    structuredOutput: true,
+    temperature: false
+  },
+  "muse-ember-1.1-free": {
+    contextWindow: 2e5,
+    maxInput: 168e3,
+    maxOutput: 32e3,
+    inputModalities: ["text", "image", "video", "pdf"],
+    toolCall: true,
+    reasoning: true,
+    structuredOutput: true
+  },
+  "jev-1.13-free": {
+    contextWindow: 64e3,
+    maxInput: 6e4,
+    maxOutput: 4096,
+    inputModalities: ["text", "image"],
+    outputModalities: ["decision"],
+    toolCall: false,
+    reasoning: false,
+    structuredOutput: true,
+    temperature: false
   }
 };
 function getBuiltinMetadata(id) {
@@ -16709,7 +16920,9 @@ function getBuiltinMetadata(id) {
     outputModalities: custom.outputModalities ?? ["text"],
     toolCall: custom.toolCall ?? true,
     reasoning: custom.reasoning ?? true,
-    structuredOutput: custom.structuredOutput ?? true
+    structuredOutput: custom.structuredOutput ?? true,
+    ...custom.temperature !== void 0 ? { temperature: custom.temperature } : {},
+    ...custom.reasoningEfforts !== void 0 ? { reasoningEfforts: custom.reasoningEfforts } : {}
   };
 }
 async function handleWorkerModelsResponse(env, corsHeaders) {

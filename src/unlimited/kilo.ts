@@ -47,6 +47,67 @@ const KILO_DEFAULT_CHAIN = [
   "openrouter/free",
 ] as const;
 
+const KILO_MULTIMODAL_MODELS = new Set<string>([
+  "stealth/crouton-alpha",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free",
+]);
+
+const KILO_MULTIMODAL_CHAIN = [
+  "stealth/crouton-alpha",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free",
+] as const;
+
+const MULTIMODAL_PART_TYPES = new Set<string>([
+  "image_url",
+  "input_image",
+  "image",
+  "input_audio",
+  "audio",
+  "video_url",
+  "input_video",
+  "video",
+  "file",
+  "input_file",
+  "document",
+]);
+
+function containsMultimodalPart(value: unknown): boolean {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const type = typeof rec["type"] === "string" ? rec["type"].toLowerCase() : "";
+    if (MULTIMODAL_PART_TYPES.has(type)) {
+      return true;
+    }
+    if (type === "tool_result" && containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+    if (containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// hasMultimodalContent reports whether a Chat, Responses, or Anthropic request
+// payload carries non-text media parts (images, audio, video, or files).
+export function hasMultimodalContent(payload: Record<string, unknown>): boolean {
+  if (containsMultimodalPart(payload["messages"])) {
+    return true;
+  }
+  if (containsMultimodalPart(payload["input"])) {
+    return true;
+  }
+  return false;
+}
+
 const KILO_EQUIVALENTS: Readonly<Record<string, string>> = {
   "beam-free": "stealth/crouton-alpha",
   "reflection/beam-free": "stealth/crouton-alpha",
@@ -148,19 +209,28 @@ export function resolveOpenCodeFreeModel(raw: string): string {
 
 // kiloFallbackChain returns the ordered list of Kilo Free Gateway model IDs
 // to try when failing over from an OpenCode Zen quota wall.
-export function kiloFallbackChain(raw: string): string[] {
+export function kiloFallbackChain(
+  raw: string,
+  requireMultimodal = false,
+): string[] {
   const clean = stripModelDecorators(raw);
   const chain: string[] = [];
   if (isKiloModelId(raw)) {
-    chain.push(clean);
+    if (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(clean)) {
+      chain.push(clean);
+    }
   } else {
     const mapped = KILO_EQUIVALENTS[clean];
-    if (mapped !== undefined) {
+    if (
+      mapped !== undefined &&
+      (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(mapped))
+    ) {
       chain.push(mapped);
     }
   }
   if (isGroupAlias(clean) || clean === "" || clean in KILO_EQUIVALENTS) {
-    for (const fallback of KILO_DEFAULT_CHAIN) {
+    const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
+    for (const fallback of pool) {
       if (!chain.includes(fallback)) {
         chain.push(fallback);
       }

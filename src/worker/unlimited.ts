@@ -10,6 +10,7 @@ import {
   buildDoctorReport,
   buildEdgeFetchInit,
   computeJitteredWaitMs,
+  hasMultimodalContent,
   isQuotaWall,
   normalizeUnlimitedResponse,
   resolveEdgePool,
@@ -112,7 +113,8 @@ export async function forwardWithUnlimitedGuard(
   const requestedModel =
     typeof payload["model"] === "string" ? payload["model"] : "beam-free";
   const clientWantsStream = boolAt(payload, "stream") === true;
-  const rawCandidates = collectCandidates(env, requestedModel);
+  const requireMultimodal = hasMultimodalContent(payload);
+  const rawCandidates = collectCandidates(env, requestedModel, requireMultimodal);
 
   const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
   if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {

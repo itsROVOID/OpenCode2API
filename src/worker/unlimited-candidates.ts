@@ -54,6 +54,7 @@ export function parseCandidateKeys(raw: string | undefined): string[] {
 export function collectCandidates(
   env: WorkerCandidateEnv,
   requestedModel = "",
+  requireMultimodal = false,
 ): UpstreamCandidate[] {
   const goKeys = parseCandidateKeys(env.OPENCODE_GO_KEYS);
   const zenKeys = parseCandidateKeys(env.OPENCODE_ZEN_KEYS);
@@ -82,7 +83,7 @@ export function collectCandidates(
     isFreeAlias;
 
   const kiloKeys = parseCandidateKeys(env.KILO_API_KEYS);
-  const kiloChain = kiloFallbackChain(requestedModel);
+  const kiloChain = kiloFallbackChain(requestedModel, requireMultimodal);
   const kiloCandidates: UpstreamCandidate[] = [];
   for (const modelOverride of kiloChain) {
     for (const key of kiloKeys) {

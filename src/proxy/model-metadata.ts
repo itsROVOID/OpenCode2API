@@ -19,7 +19,10 @@ export interface DiscoveredModelsResult {
 }
 
 // normalizeModalities maps MIME types and aliases to canonical modality names.
-export function normalizeModalities(value: unknown): string[] {
+export function normalizeModalities(
+  value: unknown,
+  preserveNonText = false,
+): string[] {
   if (!Array.isArray(value)) {
     return ["text"];
   }
@@ -57,7 +60,10 @@ export function normalizeModalities(value: unknown): string[] {
       result.push(canonical);
     }
   }
-  if (!seen.has("text")) {
+  if (result.length === 0) {
+    return ["text"];
+  }
+  if (!preserveNonText && !seen.has("text")) {
     result.unshift("text");
   }
   return result;
@@ -113,12 +119,19 @@ export function parseMetadata(model: Record<string, unknown>): ModelMetadata {
   // Modalities parsing
   if (isPlainObject(modalities)) {
     parsed.inputModalities = normalizeModalities(modalities["input"]);
-    parsed.outputModalities = normalizeModalities(modalities["output"]);
+    parsed.outputModalities = normalizeModalities(modalities["output"], true);
   } else if (isPlainObject(architecture)) {
     parsed.inputModalities = normalizeModalities(architecture["input_modalities"]);
-    parsed.outputModalities = normalizeModalities(architecture["output_modalities"]);
+    parsed.outputModalities = normalizeModalities(architecture["output_modalities"], true);
   } else if (Array.isArray(model["input_modalities"])) {
     parsed.inputModalities = normalizeModalities(model["input_modalities"]);
+  } else if (isPlainObject(capabilities) && isPlainObject(capabilities["input"])) {
+    const capInput = Object.entries(capabilities["input"])
+      .filter(([, supported]) => supported === true)
+      .map(([name]) => name);
+    if (capInput.length > 0) {
+      parsed.inputModalities = normalizeModalities(capInput);
+    }
   }
 
   // Capabilities parsing
@@ -130,10 +143,11 @@ export function parseMetadata(model: Record<string, unknown>): ModelMetadata {
     isPlainObject(capabilities) &&
     isPlainObject(capabilities["tools"]) &&
     capabilities["tools"]["supported"] === true;
-  const reasoningSupported =
-    isPlainObject(capabilities) &&
-    isPlainObject(capabilities["reasoning"]) &&
-    capabilities["reasoning"]["supported"] === true;
+  const reasoningObj =
+    isPlainObject(capabilities) && isPlainObject(capabilities["reasoning"])
+      ? capabilities["reasoning"]
+      : undefined;
+  const reasoningSupported = reasoningObj?.["supported"] === true;
   const structuredSupported =
     isPlainObject(capabilities) && capabilities["structured_output"] === true;
 
@@ -141,6 +155,29 @@ export function parseMetadata(model: Record<string, unknown>): ModelMetadata {
   parsed.reasoning = model["reasoning"] === true || reasoningSupported || hasReasoningParam;
   parsed.structuredOutput =
     model["structured_output"] === true || structuredSupported || hasStructuredParam;
+
+  if (isPlainObject(capabilities)) {
+    parsed.capabilities = { ...capabilities };
+    if (typeof capabilities["temperature"] === "boolean") {
+      parsed.temperature = capabilities["temperature"];
+    }
+    if (typeof capabilities["attachment"] === "boolean") {
+      parsed.attachment = capabilities["attachment"];
+    }
+  }
+  if (parsed.temperature === undefined && typeof model["temperature"] === "boolean") {
+    parsed.temperature = model["temperature"];
+  }
+  if (parsed.attachment === undefined && typeof model["attachment"] === "boolean") {
+    parsed.attachment = model["attachment"];
+  }
+
+  const efforts = extractReasoningEfforts(reasoningObj, model["reasoning_options"]);
+  if (efforts.length > 0) {
+    parsed.reasoningEfforts = efforts;
+  }
+
+  copyDescriptorFields(parsed, model);
 
   return parsed;
 }
@@ -286,7 +323,9 @@ export function formatModelEntry(
   const hasAudio = inputModalities.includes("audio");
   const hasVideo = inputModalities.includes("video");
   const hasPdf = inputModalities.includes("pdf");
-  const hasAttachment = hasVision || hasAudio || hasVideo || hasPdf;
+  const hasFile = inputModalities.includes("file");
+  const hasAttachment =
+    metadata.attachment === true || hasVision || hasAudio || hasVideo || hasPdf || hasFile;
 
   const entry: Record<string, unknown> = {
     id,
@@ -325,26 +364,39 @@ export function formatModelEntry(
     tokenizer: "Other",
   };
 
+  const baseCaps = isPlainObject(metadata.capabilities)
+    ? metadata.capabilities
+    : {};
+  const baseTools = isPlainObject(baseCaps["tools"]) ? baseCaps["tools"] : {};
+  const baseReasoning = isPlainObject(baseCaps["reasoning"])
+    ? baseCaps["reasoning"]
+    : {};
   const capabilitiesObj: Record<string, unknown> = {
-    tools: { supported: metadata.toolCall },
-    reasoning: { supported: metadata.reasoning },
+    ...baseCaps,
+    tools: { ...baseTools, supported: metadata.toolCall },
+    reasoning: { ...baseReasoning, supported: metadata.reasoning },
     structured_output: metadata.structuredOutput,
-    temperature: true,
+    temperature: metadata.temperature ?? true,
     attachment: hasAttachment,
     input: {
-      text: true,
+      text: inputModalities.includes("text"),
       image: hasVision,
       audio: hasAudio,
       video: hasVideo,
       pdf: hasPdf,
+      ...(hasFile ? { file: true } : {}),
     },
+    output: Object.fromEntries(outputModalities.map((m) => [m, true])),
   };
   entry["capabilities"] = capabilitiesObj;
 
   if (metadata.reasoning) {
     entry["reasoning"] = true;
     entry["supports_reasoning"] = true;
-    entry["reasoning_efforts"] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+    entry["reasoning_efforts"] =
+      metadata.reasoningEfforts && metadata.reasoningEfforts.length > 0
+        ? metadata.reasoningEfforts
+        : ["minimal", "low", "medium", "high", "xhigh", "max"];
   }
   if (metadata.toolCall) entry["tool_call"] = true;
   if (metadata.structuredOutput) entry["structured_output"] = true;
@@ -354,6 +406,8 @@ export function formatModelEntry(
   }
   if (hasAttachment) entry["attachment"] = true;
 
+  applyDescriptorFields(entry, metadata);
+
   entry["native_protocol"] = protocol;
   entry["supported_endpoints"] = [
     "/v1/chat/completions",
@@ -362,6 +416,70 @@ export function formatModelEntry(
   ];
 
   return entry;
+}
+
+function extractReasoningEfforts(
+  reasoningObj: Record<string, unknown> | undefined,
+  reasoningOptions: unknown,
+): string[] {
+  const fromCap = reasoningObj?.["effort"];
+  if (Array.isArray(fromCap)) {
+    return fromCap.filter((v): v is string => typeof v === "string" && v !== "");
+  }
+  if (Array.isArray(reasoningOptions)) {
+    for (const opt of reasoningOptions) {
+      if (isPlainObject(opt) && opt["type"] === "effort" && Array.isArray(opt["values"])) {
+        return opt["values"].filter((v): v is string => typeof v === "string" && v !== "");
+      }
+    }
+  }
+  return [];
+}
+
+function copyDescriptorFields(target: ModelMetadata, model: Record<string, unknown>): void {
+  const strMap: Array<[keyof ModelMetadata, string]> = [
+    ["name", "name"],
+    ["description", "description"],
+    ["family", "family"],
+    ["canonicalId", "canonical_id"],
+    ["knowledge", "knowledge"],
+    ["releaseDate", "release_date"],
+    ["lastUpdated", "last_updated"],
+    ["recommendedApi", "recommended_api"],
+    ["type", "type"],
+    ["status", "status"],
+  ];
+  for (const [dest, src] of strMap) {
+    const val = stringAt(model, src);
+    if (val !== "") {
+      (target as unknown as Record<string, unknown>)[dest] = val;
+    }
+  }
+  if (!target.canonicalId) {
+    const alt = stringAt(model, "canonical_model_id");
+    if (alt !== "") target.canonicalId = alt;
+  }
+  if (typeof model["open_weights"] === "boolean") target.openWeights = model["open_weights"];
+  if (isPlainObject(model["cost"])) target.cost = model["cost"];
+  if (isPlainObject(model["api"])) target.api = model["api"];
+  if (model["interleaved"] !== undefined) target.interleaved = model["interleaved"];
+}
+
+function applyDescriptorFields(entry: Record<string, unknown>, metadata: ModelMetadata): void {
+  if (metadata.name) entry["name"] = metadata.name;
+  if (metadata.description) entry["description"] = metadata.description;
+  if (metadata.family) entry["family"] = metadata.family;
+  if (metadata.canonicalId) entry["canonical_id"] = metadata.canonicalId;
+  if (typeof metadata.openWeights === "boolean") entry["open_weights"] = metadata.openWeights;
+  if (metadata.knowledge) entry["knowledge"] = metadata.knowledge;
+  if (metadata.releaseDate) entry["release_date"] = metadata.releaseDate;
+  if (metadata.lastUpdated) entry["last_updated"] = metadata.lastUpdated;
+  if (metadata.cost) entry["cost"] = metadata.cost;
+  if (metadata.api) entry["api"] = metadata.api;
+  if (metadata.recommendedApi) entry["recommended_api"] = metadata.recommendedApi;
+  if (metadata.type) entry["type"] = metadata.type;
+  if (metadata.status) entry["status"] = metadata.status;
+  if (metadata.interleaved !== undefined) entry["interleaved"] = metadata.interleaved;
 }
 
 function intOrZero(value: unknown): number {

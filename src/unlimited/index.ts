@@ -27,6 +27,7 @@ export {
   KILO_ANONYMOUS_TOKEN,
   KILO_GATEWAY_BASE,
   buildKiloUpstreamRequest,
+  hasMultimodalContent,
   isKiloModelId,
   isGroupAlias,
   kiloFallbackChain,

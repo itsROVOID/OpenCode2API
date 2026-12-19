@@ -346,7 +346,8 @@ export class ModelCatalog {
     }
   }
 
-  // applyCapabilities replaces the capability data of both tiers.
+  // applyCapabilities merges the capability data of both tiers without wiping
+  // richer metadata already collected from /v1/models.
   applyCapabilities(capabilities: Capabilities): void {
     this.state.nativeProtocols = {
       zen: { ...this.state.nativeProtocols.zen, ...capabilities.protocols.zen },
@@ -357,8 +358,8 @@ export class ModelCatalog {
       go: { ...capabilities.unsupported.go },
     };
     this.state.metadata = {
-      zen: { ...this.state.metadata.zen, ...capabilities.metadata.zen },
-      go: { ...this.state.metadata.go, ...capabilities.metadata.go },
+      zen: mergeMetadataMap(this.state.metadata.zen, capabilities.metadata.zen),
+      go: mergeMetadataMap(this.state.metadata.go, capabilities.metadata.go),
     };
   }
 
@@ -399,6 +400,47 @@ export class ModelCatalog {
       );
     }
   }
+}
+
+function mergeMetadataMap(
+  existing: Record<string, ModelMetadata>,
+  incoming: Record<string, ModelMetadata>,
+): Record<string, ModelMetadata> {
+  const merged: Record<string, ModelMetadata> = { ...existing };
+  for (const [id, next] of Object.entries(incoming)) {
+    const prev = merged[id];
+    if (prev === undefined) {
+      merged[id] = next;
+      continue;
+    }
+    const inputModalities = Array.from(
+      new Set([...prev.inputModalities, ...next.inputModalities]),
+    );
+    const outputModalities = Array.from(
+      new Set([...prev.outputModalities, ...next.outputModalities]),
+    );
+    const capabilities =
+      prev.capabilities || next.capabilities
+        ? { ...(next.capabilities ?? {}), ...(prev.capabilities ?? {}) }
+        : undefined;
+    merged[id] = {
+      ...next,
+      ...prev,
+      contextWindow: prev.contextWindow || next.contextWindow,
+      maxInput: prev.maxInput || next.maxInput,
+      maxOutput: prev.maxOutput || next.maxOutput,
+      reasoning: prev.reasoning || next.reasoning,
+      toolCall: prev.toolCall || next.toolCall,
+      structuredOutput: prev.structuredOutput || next.structuredOutput,
+      inputModalities: inputModalities.length > 0 ? inputModalities : ["text"],
+      outputModalities: outputModalities.length > 0 ? outputModalities : ["text"],
+      temperature: prev.temperature ?? next.temperature,
+      attachment: prev.attachment ?? next.attachment,
+      reasoningEfforts: prev.reasoningEfforts ?? next.reasoningEfforts,
+      capabilities,
+    };
+  }
+  return merged;
 }
 
 export {
