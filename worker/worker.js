@@ -14243,23 +14243,20 @@ var BUILTIN_FREE_MODELS = [
   "openrouter/free"
 ];
 var KILO_DEFAULT_CHAIN = [
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free",
   "nvidia/nemotron-3.5-lightning:free",
   "nvidia/nemotron-3-ultra-550b-a55b:free",
   "dots-studio/dots-3-note-preview:free",
   "kilo-auto/free",
   "cohere/north-mini-code:free",
-  "stealth/glyph-cluster",
-  "openrouter/free"
+  "stealth/glyph-cluster"
 ];
 var KILO_MULTIMODAL_MODELS = /* @__PURE__ */ new Set([
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free"
 ]);
 var KILO_MULTIMODAL_CHAIN = [
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free"
 ];
@@ -14307,37 +14304,6 @@ function hasMultimodalContent(payload) {
   }
   return false;
 }
-var KILO_EQUIVALENTS = {
-  "beam-free": "stealth/crouton-alpha",
-  "reflection/beam-free": "stealth/crouton-alpha",
-  "nemotron-3.5-lightning-free": "nvidia/nemotron-3.5-lightning:free",
-  "nemotron-3.5-super-vl-free": "nvidia/nemotron-3.5-super-vl:free",
-  "nemotron-3-super-free": "nvidia/nemotron-3.5-super-vl:free",
-  "nemotron-3-ultra-free": "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "crouton-alpha-free": "stealth/crouton-alpha",
-  "flint-40b-free": "openrouter/free",
-  "deepseek-v4.1-flash-free": "stealth/crouton-alpha",
-  "deepseek-v4.1-flash": "stealth/crouton-alpha",
-  "north-mini-code-free": "cohere/north-mini-code:free",
-  "glm-5.3-flash-free": "stealth/crouton-alpha",
-  "glm-5.3": "stealth/crouton-alpha",
-  "glm-5-free": "stealth/crouton-alpha",
-  "mimo-v2.6-flash-free": "stealth/crouton-alpha",
-  "mimo-v2-pro-free": "stealth/crouton-alpha",
-  "mimo-v2-omni-free": "stealth/crouton-alpha",
-  "minimax-m2.5-free": "stealth/crouton-alpha",
-  "minimax-m2.5": "stealth/crouton-alpha",
-  "big-pickle": "stealth/crouton-alpha",
-  "auto": "stealth/crouton-alpha",
-  "main": "stealth/crouton-alpha",
-  "fast": "stealth/crouton-alpha",
-  "sota": "stealth/crouton-alpha",
-  "sweet": "stealth/crouton-alpha",
-  "deep": "stealth/crouton-alpha",
-  "code": "cohere/north-mini-code:free",
-  "vision": "nvidia/nemotron-3.5-super-vl:free",
-  "vl": "nvidia/nemotron-3.5-super-vl:free"
-};
 var OPENCODE_FREE_EQUIVALENTS = {
   "glm-5-free": "glm-5.3-flash-free",
   "nemotron-3-super-free": "nemotron-3.5-super-vl-free",
@@ -14391,26 +14357,17 @@ function resolveOpenCodeFreeModel(raw) {
 }
 function kiloFallbackChain(raw, requireMultimodal = false) {
   const clean = stripModelDecorators(raw);
-  const chain = [];
   if (isKiloModelId(raw)) {
-    if (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(clean)) {
-      chain.push(clean);
+    if (requireMultimodal && !KILO_MULTIMODAL_MODELS.has(clean)) {
+      return [];
     }
-  } else {
-    const mapped = KILO_EQUIVALENTS[clean];
-    if (mapped !== void 0 && (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(mapped))) {
-      chain.push(mapped);
-    }
+    return [clean];
   }
-  if (isGroupAlias(clean) || clean === "" || clean in KILO_EQUIVALENTS) {
-    const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
-    for (const fallback of pool) {
-      if (!chain.includes(fallback)) {
-        chain.push(fallback);
-      }
-    }
+  if (!isGroupAlias(clean) && clean !== "") {
+    return [];
   }
-  return chain;
+  const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
+  return [...pool];
 }
 function buildKiloUpstreamRequest(kiloModel, protocol, payload, stream, baseURL = KILO_GATEWAY_BASE, apiKey = KILO_ANONYMOUS_TOKEN) {
   const converted = protocol === "chat" || protocol === "systemone" ? { ...payload } : convertRequest(protocol, "chat", payload);

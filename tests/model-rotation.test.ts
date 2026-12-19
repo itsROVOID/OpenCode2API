@@ -36,12 +36,12 @@ describe("Model Rotation Protection", () => {
     // Act
     const candidates = collectCandidates(env, "sota");
 
-    // Assert: group aliases like sota can map to kilo fallbacks
+    // Assert: group aliases like sota can map to live kilo fallbacks
     const hasKiloFallback = candidates.some(
       (c) =>
         c.kind === "kilo" &&
-        (c.modelOverride?.includes("crouton-alpha") ||
-          c.modelOverride?.includes("beam-free")),
+        (c.modelOverride?.includes("nemotron-3.5-super-vl:free") ||
+          c.modelOverride?.includes("openrouter/free")),
     );
     assert.equal(hasKiloFallback, true, "sota alias should permit kilo fallback");
   });

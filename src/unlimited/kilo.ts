@@ -36,25 +36,22 @@ export const BUILTIN_FREE_MODELS = [
 ] as const;
 
 const KILO_DEFAULT_CHAIN = [
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
+  "openrouter/free",
   "nvidia/nemotron-3.5-lightning:free",
   "nvidia/nemotron-3-ultra-550b-a55b:free",
   "dots-studio/dots-3-note-preview:free",
   "kilo-auto/free",
   "cohere/north-mini-code:free",
   "stealth/glyph-cluster",
-  "openrouter/free",
 ] as const;
 
 const KILO_MULTIMODAL_MODELS = new Set<string>([
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free",
 ]);
 
 const KILO_MULTIMODAL_CHAIN = [
-  "stealth/crouton-alpha",
   "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free",
 ] as const;
@@ -107,38 +104,6 @@ export function hasMultimodalContent(payload: Record<string, unknown>): boolean 
   }
   return false;
 }
-
-const KILO_EQUIVALENTS: Readonly<Record<string, string>> = {
-  "beam-free": "stealth/crouton-alpha",
-  "reflection/beam-free": "stealth/crouton-alpha",
-  "nemotron-3.5-lightning-free": "nvidia/nemotron-3.5-lightning:free",
-  "nemotron-3.5-super-vl-free": "nvidia/nemotron-3.5-super-vl:free",
-  "nemotron-3-super-free": "nvidia/nemotron-3.5-super-vl:free",
-  "nemotron-3-ultra-free": "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "crouton-alpha-free": "stealth/crouton-alpha",
-  "flint-40b-free": "openrouter/free",
-  "deepseek-v4.1-flash-free": "stealth/crouton-alpha",
-  "deepseek-v4.1-flash": "stealth/crouton-alpha",
-  "north-mini-code-free": "cohere/north-mini-code:free",
-  "glm-5.3-flash-free": "stealth/crouton-alpha",
-  "glm-5.3": "stealth/crouton-alpha",
-  "glm-5-free": "stealth/crouton-alpha",
-  "mimo-v2.6-flash-free": "stealth/crouton-alpha",
-  "mimo-v2-pro-free": "stealth/crouton-alpha",
-  "mimo-v2-omni-free": "stealth/crouton-alpha",
-  "minimax-m2.5-free": "stealth/crouton-alpha",
-  "minimax-m2.5": "stealth/crouton-alpha",
-  "big-pickle": "stealth/crouton-alpha",
-  "auto": "stealth/crouton-alpha",
-  "main": "stealth/crouton-alpha",
-  "fast": "stealth/crouton-alpha",
-  "sota": "stealth/crouton-alpha",
-  "sweet": "stealth/crouton-alpha",
-  "deep": "stealth/crouton-alpha",
-  "code": "cohere/north-mini-code:free",
-  "vision": "nvidia/nemotron-3.5-super-vl:free",
-  "vl": "nvidia/nemotron-3.5-super-vl:free",
-};
 
 const OPENCODE_FREE_EQUIVALENTS: Readonly<Record<string, string>> = {
   "glm-5-free": "glm-5.3-flash-free",
@@ -207,36 +172,25 @@ export function resolveOpenCodeFreeModel(raw: string): string {
   return OPENCODE_FREE_EQUIVALENTS[clean] ?? clean;
 }
 
-// kiloFallbackChain returns the ordered list of Kilo Free Gateway model IDs
-// to try when failing over from an OpenCode Zen quota wall.
+// kiloFallbackChain returns the ordered list of Kilo Free Gateway model IDs.
+// Concrete non-Kilo models are never silently substituted with a different model;
+// only explicit Kilo model IDs and virtual group aliases (e.g. auto, sota) use it.
 export function kiloFallbackChain(
   raw: string,
   requireMultimodal = false,
 ): string[] {
   const clean = stripModelDecorators(raw);
-  const chain: string[] = [];
   if (isKiloModelId(raw)) {
-    if (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(clean)) {
-      chain.push(clean);
+    if (requireMultimodal && !KILO_MULTIMODAL_MODELS.has(clean)) {
+      return [];
     }
-  } else {
-    const mapped = KILO_EQUIVALENTS[clean];
-    if (
-      mapped !== undefined &&
-      (!requireMultimodal || KILO_MULTIMODAL_MODELS.has(mapped))
-    ) {
-      chain.push(mapped);
-    }
+    return [clean];
   }
-  if (isGroupAlias(clean) || clean === "" || clean in KILO_EQUIVALENTS) {
-    const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
-    for (const fallback of pool) {
-      if (!chain.includes(fallback)) {
-        chain.push(fallback);
-      }
-    }
+  if (!isGroupAlias(clean) && clean !== "") {
+    return [];
   }
-  return chain;
+  const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
+  return [...pool];
 }
 
 // buildKiloUpstreamRequest formats an OpenAI-compatible request for the

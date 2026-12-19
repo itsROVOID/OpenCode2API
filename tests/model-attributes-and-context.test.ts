@@ -90,20 +90,20 @@ describe("Model Attributes & Context Window Auto-Detection", () => {
     assert.equal(m2.metadata.structuredOutput, true);
   });
 
-  it("kiloFallbackChain never returns 404 dead model reflection/beam-free and prefers 1M models for 1M requests", () => {
-    const chainFor1M = kiloFallbackChain("deepseek-v4.1-flash");
-    // Must not contain dead reflection/beam-free
-    assert.equal(chainFor1M.includes("reflection/beam-free" as never), false);
+  it("kiloFallbackChain never returns 404 dead models and prefers 1M models for group aliases", () => {
+    const chainForAlias = kiloFallbackChain("auto");
+    // Must not contain dead reflection/beam-free or dead stealth/crouton-alpha
+    assert.equal(chainForAlias.includes("reflection/beam-free" as never), false);
+    assert.equal(chainForAlias.includes("stealth/crouton-alpha" as never), false);
     // Should prioritize 1M models over 256k models like north-mini-code
-    const northIndex = chainFor1M.indexOf("cohere/north-mini-code:free");
-    const croutonIndex = chainFor1M.indexOf("stealth/crouton-alpha");
-    const superVlIndex = chainFor1M.indexOf("nvidia/nemotron-3.5-super-vl:free");
-    assert.ok(croutonIndex >= 0, "must include 1M crouton-alpha");
+    const northIndex = chainForAlias.indexOf("cohere/north-mini-code:free");
+    const superVlIndex = chainForAlias.indexOf("nvidia/nemotron-3.5-super-vl:free");
     assert.ok(superVlIndex >= 0, "must include 1M nemotron-3.5-super-vl");
     if (northIndex >= 0) {
-      assert.ok(croutonIndex < northIndex, "1M crouton must precede 256k north-mini-code");
       assert.ok(superVlIndex < northIndex, "1M super-vl must precede 256k north-mini-code");
     }
+    // Concrete non-Kilo models must never be substituted via Kilo fallback chain
+    assert.deepEqual(kiloFallbackChain("deepseek-v4.1-flash"), []);
   });
 
   it("resolveOpenCodeFreeModel does not downgrade 1M models to 200k/256k models", () => {
@@ -161,7 +161,7 @@ describe("Model Attributes & Context Window Auto-Detection", () => {
     const response = await forwardWithUnlimitedGuard(
       env,
       "chat",
-      { model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "hi" }] },
+      { model: "auto", messages: [{ role: "user", content: "hi" }] },
       initialIDs,
       {},
       mockFetch,
