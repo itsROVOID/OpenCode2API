@@ -21,6 +21,7 @@
     "build:website": "tsx scripts/build-website.ts",
     "preview": "tsx scripts/serve-preview.ts",
     "verify:worker": "tsx scripts/verify-worker.ts",
+    "deploy:worker": "tsx scripts/deploy-worker.ts",
     "build:release": "tsx scripts/build-release.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run build && npm run verify:worker",
     "start": "tsx src/cli/index.ts start"
