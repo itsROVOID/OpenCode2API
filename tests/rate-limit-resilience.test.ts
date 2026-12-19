@@ -340,4 +340,220 @@ describe("rate-limit resilience (RED regression suite)", () => {
     }
     assert.equal(totalBytes, 9000);
   });
+
+  it("Worker forwardWithUnlimitedGuard tries each concrete candidate once (no wrap-around) and preserves Retry-After", async () => {
+    workerUnlimitedModule.resetWorkerCircuitBreaker();
+    const seenUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seenUrls.push(url);
+      return new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
+    };
+
+    const initial = createLaneIdentity("worker").ids;
+    const res = await workerUnlimitedModule.forwardWithUnlimitedGuard(
+      {},
+      "chat",
+      { model: "beam-free", messages: [{ role: "user", content: "hi" }] },
+      initial,
+      {},
+      mockFetch,
+    );
+    assert.equal(seenUrls.length, 2, `expected 2 distinct upstream calls, got ${seenUrls.length}`);
+    assert.equal(new Set(seenUrls).size, 2, `expected 2 unique upstream URLs, got ${seenUrls.join(", ")}`);
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get("retry-after"), "60");
+  });
+
+  it("Worker forwardWithUnlimitedGuard fast-fails with 429 and Retry-After during long cooldown", async () => {
+    workerUnlimitedModule.resetWorkerCircuitBreaker();
+    let call = 0;
+    const mockFetch: typeof fetch = async () => {
+      call += 1;
+      return new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
+    };
+
+    const initial = createLaneIdentity("worker").ids;
+    await workerUnlimitedModule.forwardWithUnlimitedGuard(
+      {},
+      "chat",
+      { model: "beam-free", messages: [{ role: "user", content: "hi" }] },
+      initial,
+      {},
+      mockFetch,
+    );
+    const callsAfterFirst = call;
+
+    const res2 = await workerUnlimitedModule.forwardWithUnlimitedGuard(
+      {},
+      "chat",
+      { model: "beam-free", messages: [{ role: "user", content: "hi again" }] },
+      initial,
+      {},
+      mockFetch,
+    );
+    assert.equal(call, callsAfterFirst, "fast-fail must make 0 additional upstream fetch calls");
+    assert.equal(res2.status, 429);
+    const retryAfter = Number(res2.headers.get("retry-after") ?? "0");
+    assert.ok(retryAfter > 0 && retryAfter <= 60, `expected Retry-After in (0, 60], got ${retryAfter}`);
+  });
+
+  it("AttemptRunner.runAnonymous tries each candidate once and fast-fails during long cooldown", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    const gateway = new Gateway(cfg);
+    let call = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      call += 1;
+      return new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const ids = createLaneIdentity("gw").ids;
+      const body = JSON.stringify({ model: "beam-free", messages: [{ role: "user", content: "hi" }] });
+      const first = await gateway.runner.runAnonymous("chat", body, ids, "req_anon_1", "beam-free");
+      assert.equal(call, 2, `expected 2 distinct upstream calls, got ${call}`);
+      assert.equal(first.response?.status, 429);
+
+      const second = await gateway.runner.runAnonymous("chat", body, ids, "req_anon_2", "beam-free");
+      assert.equal(call, 2, "fast-fail must make 0 additional upstream fetch calls");
+      assert.equal(second.response?.status, 429);
+      const retryAfter = Number(second.response?.headers.get("retry-after") ?? "0");
+      assert.ok(retryAfter > 0 && retryAfter <= 60, `expected Retry-After in (0, 60], got ${retryAfter}`);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("AttemptRunner.runTier tries each key once and fast-fails during long cooldown", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    cfg.zen_keys = ["sk-zen-single-key"];
+    cfg.retry.max_attempts = 3;
+    cfg.performance.failure_cooldown_seconds = 60;
+    const gateway = new Gateway(cfg);
+    let call = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      call += 1;
+      return new Response('{"error":"rate_limit"}', {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const ids = createLaneIdentity("gw").ids;
+      const body = JSON.stringify({ model: "glm-5.3-flash-free", messages: [] });
+      const first = await gateway.runner.runTier("zen", "chat", body, ids, "req_tier_1", "glm-5.3-flash-free");
+      assert.equal(call, 1, `expected 1 attempt for 1 key, got ${call}`);
+      assert.equal(first.response?.status, 429);
+
+      const second = await gateway.runner.runTier("zen", "chat", body, ids, "req_tier_2", "glm-5.3-flash-free");
+      assert.equal(call, 1, "fast-fail must make 0 additional upstream fetch calls");
+      assert.equal(second.response?.status, 429);
+      const retryAfter = Number(second.response?.headers.get("retry-after") ?? "0");
+      assert.ok(retryAfter > 0 && retryAfter <= 60, `expected Retry-After in (0, 60], got ${retryAfter}`);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("Gateway.handleCompletion preserves Retry-After header on 429 responses", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    cfg.zen_keys = ["sk-zen-header-test"];
+    cfg.retry.max_attempts = 1;
+    cfg.performance.failure_cooldown_seconds = 60;
+    const gateway = new Gateway(cfg);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response('{"error":"rate_limit"}', {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "45" },
+      })) as typeof fetch;
+
+    try {
+      let status = 0;
+      let capturedHeaders: Record<string, string | string[] | number> = {};
+      const mockRes = {
+        writeHead(code: number, headers?: Record<string, string | string[] | number>) {
+          status = code;
+          capturedHeaders = headers ?? {};
+          return mockRes;
+        },
+        setHeader() {},
+        end() {},
+        headersSent: false,
+      } as unknown as import("node:http").ServerResponse;
+
+      await gateway.handleCompletion(
+        "chat",
+        Buffer.from(JSON.stringify({ model: "glm-5.3-flash-free", messages: [{ role: "user", content: "hi" }] })),
+        { authorization: "Bearer test", "content-type": "application/json" },
+        mockRes,
+        "",
+      );
+
+      assert.equal(status, 429);
+      const headerValue = Object.entries(capturedHeaders).find(
+        ([k]) => k.toLowerCase() === "retry-after",
+      )?.[1];
+      assert.equal(String(headerValue ?? ""), "45");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("Gateway.handleCompletion returns anonymous-lane 429 and clamped Retry-After when no keys are configured", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    cfg.anonymous = true;
+    cfg.zen_keys = [];
+    cfg.go_keys = [];
+    const gateway = new Gateway(cfg);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "999999" },
+      })) as typeof fetch;
+
+    try {
+      let status = 0;
+      let capturedHeaders: Record<string, string | string[] | number> = {};
+      const mockRes = {
+        writeHead(code: number, headers?: Record<string, string | string[] | number>) {
+          status = code;
+          capturedHeaders = headers ?? {};
+          return mockRes;
+        },
+        setHeader() {},
+        end() {},
+        headersSent: false,
+      } as unknown as import("node:http").ServerResponse;
+
+      await gateway.handleCompletion(
+        "chat",
+        Buffer.from(JSON.stringify({ model: "beam-free", messages: [{ role: "user", content: "hi" }] })),
+        { authorization: "Bearer test", "content-type": "application/json" },
+        mockRes,
+        "",
+      );
+
+      assert.equal(status, 429);
+      const headerValue = Object.entries(capturedHeaders).find(
+        ([k]) => k.toLowerCase() === "retry-after",
+      )?.[1];
+      assert.equal(String(headerValue ?? ""), "3600");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

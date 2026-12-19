@@ -107,26 +107,37 @@ export function collectCandidates(
     key: ANONYMOUS_TOKEN,
     modelOverride: ocModel,
   };
+  const ocZenCandidate: UpstreamCandidate | undefined =
+    anonBase.replace(/\/+$/, "").toLowerCase() !==
+    zenBase.replace(/\/+$/, "").toLowerCase()
+      ? {
+          kind: "opencode",
+          baseURL: zenBase,
+          key: ANONYMOUS_TOKEN,
+          modelOverride: ocModel,
+        }
+      : undefined;
 
   if (isFree) {
     if (isKiloNative) {
-      return [...kiloCandidates, ocAnonCandidate, ...candidates];
+      return [
+        ...kiloCandidates,
+        ocAnonCandidate,
+        ...(ocZenCandidate !== undefined ? [ocZenCandidate] : []),
+        ...candidates,
+      ];
     }
-    return [ocAnonCandidate, ...kiloCandidates, ...candidates];
+    return [
+      ocAnonCandidate,
+      ...kiloCandidates,
+      ...(ocZenCandidate !== undefined ? [ocZenCandidate] : []),
+      ...candidates,
+    ];
   }
 
   candidates.push(ocAnonCandidate, ...kiloCandidates);
-
-  if (
-    anonBase.replace(/\/+$/, "").toLowerCase() !==
-    zenBase.replace(/\/+$/, "").toLowerCase()
-  ) {
-    candidates.push({
-      kind: "opencode",
-      baseURL: zenBase,
-      key: ANONYMOUS_TOKEN,
-      modelOverride: ocModel,
-    });
+  if (ocZenCandidate !== undefined) {
+    candidates.push(ocZenCandidate);
   }
   return candidates;
 }

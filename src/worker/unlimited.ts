@@ -116,24 +116,72 @@ export async function forwardWithUnlimitedGuard(
   const requireMultimodal = hasMultimodalContent(payload);
   const rawCandidates = collectCandidates(env, requestedModel, requireMultimodal);
 
-  const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
-  if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
-    const waitMs = computeJitteredWaitMs(earliest);
-    if (waitMs > 0) {
-      await sleepFn(waitMs);
+  const initialNow = nowFn();
+  let ready = rawCandidates.filter((c) => !workerBreaker.isCooling(candidateId(c), initialNow));
+  if (ready.length === 0) {
+    const earliest = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, initialNow);
+    if (earliest > MAX_BOUNDED_WAIT_MS) {
+      const retryAfterSec = Math.max(1, Math.ceil(earliest / 1000));
+      const headers = new Headers({
+        "Content-Type": "application/json",
+        "Retry-After": String(retryAfterSec),
+        "x-request-id": initialIDs.request,
+        "x-opencode-edge": guard.current().edge,
+        "x-opencode-hops": String(guard.snapshot().hops),
+      });
+      for (const [name, value] of Object.entries(corsHeaders)) headers.set(name, value);
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Upstream rate limit cooldown active. Retry later.",
+            type: "rate_limit_error",
+            param: null,
+            code: "rate_limit_exceeded",
+          },
+        }),
+        { status: 429, headers },
+      );
+    }
+    if (earliest > 0) {
+      const waitMs = computeJitteredWaitMs(earliest);
+      if (waitMs > 0) {
+        await sleepFn(waitMs);
+      }
+    }
+    const postWaitNow = nowFn();
+    ready = rawCandidates.filter((c) => !workerBreaker.isCooling(candidateId(c), postWaitNow));
+    if (ready.length === 0 && rawCandidates.length > 0) {
+      const probe = workerBreaker.order(rawCandidates, candidateId, postWaitNow)[0];
+      if (probe !== undefined) {
+        ready = [probe];
+      }
     }
   }
 
-  const ordered = workerBreaker.order(rawCandidates, candidateId, nowFn());
-  const maxHops = Math.max(MAX_HOP_TRIES, ordered.length) - 1;
+  const attemptList = ready.slice(0, MAX_HOP_TRIES);
+  const maxHops = Math.max(0, attemptList.length - 1);
 
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
     const activeIDs = attempt === 1 ? initialIDs : lane.ids;
-    const candidate = ordered[(attempt - 1) % ordered.length] ?? {
-      kind: "opencode" as const,
-      baseURL: "https://opencode.ai/inference",
-      key: "public",
-    };
+    const candidate = attemptList[attempt - 1];
+    if (candidate === undefined) {
+      const empty = new Response(
+        JSON.stringify({
+          error: {
+            message: "no upstream candidates available",
+            type: "upstream_error",
+            param: null,
+            code: null,
+          },
+        }),
+        { status: 502, headers: { "Content-Type": "application/json" } },
+      );
+      return {
+        status: 502,
+        bodyPreview: "",
+        value: { response: empty, ids: activeIDs, edge: lane.edge },
+      };
+    }
     const cid = candidateId(candidate);
 
     const { request, upstreamProtocol, alias } = prepareCandidateRequest(
@@ -200,6 +248,12 @@ export async function forwardWithUnlimitedGuard(
 
   const { response, ids, edge } = guarded.value;
   const headers = new Headers(response.headers);
+  if (response.status === 429 && !headers.has("retry-after")) {
+    const retryMs = workerBreaker.earliestCooldownMs(rawCandidates, candidateId, nowFn());
+    if (retryMs > 0) {
+      headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1000))));
+    }
+  }
   headers.set("x-request-id", ids.request);
   headers.set("x-opencode-edge", edge);
   headers.set("x-opencode-hops", String(guard.snapshot().hops));

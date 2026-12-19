@@ -9,6 +9,7 @@ import { KeyPool } from "../auth/key-pool.js";
 import {
   CandidateCircuitBreaker,
   DEFAULT_AAAA_POOL,
+  MAX_BOUNDED_WAIT_MS,
   UnlimitedGuard,
   computeJitteredWaitMs,
   isQuotaWall,
@@ -25,7 +26,7 @@ import {
   shapeBody,
   type AttemptOutcome,
 } from "./attempt-helpers.js";
-import { runAnonymousLane } from "./anonymous-lane.js";
+import { buildCooldownResponse, runAnonymousLane } from "./anonymous-lane.js";
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,20 +68,38 @@ export class AttemptRunner {
         shaped: false,
       };
     }
-    const waitMs = computeJitteredWaitMs(pool.earliestCooldownRemainingMs());
-    if (waitMs > 0) await sleep(waitMs);
+    let earliest = pool.earliestCooldownRemainingMs();
+    if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
+      const waitMs = computeJitteredWaitMs(earliest);
+      if (waitMs > 0) await sleep(waitMs);
+      earliest = pool.earliestCooldownRemainingMs();
+    }
+    if (earliest > MAX_BOUNDED_WAIT_MS) {
+      return {
+        response: buildCooldownResponse(Math.max(1, Math.ceil(earliest / 1000))),
+        error: undefined,
+        attempts: 0,
+        records,
+        alias: "",
+        shaped: false,
+      };
+    }
 
     const baseURL = tierBaseURL(this.upstream, tier);
     const cursor = pool.cursorFor(ids.session);
     const shaped = shapeBody(body, routeProtocol, baseURL);
     const sendBody = shaped.shaped ? shaped.body : body;
+    const triedKeyIds = new Set<string>();
+    const attemptCap = Math.min(this.maxAttempts, pool.size());
     let attempts = 0;
     let lastResponse: UpstreamResponse | undefined;
     let lastError: Error | undefined;
 
-    while (attempts < this.maxAttempts) {
+    while (attempts < attemptCap) {
       const node = cursor.next();
-      if (node === undefined) break;
+      if (node === undefined || triedKeyIds.has(node.id)) break;
+      if (attempts > 0 && node.cooldownUntil > Date.now()) break;
+      triedKeyIds.add(node.id);
       attempts += 1;
       const started = Date.now();
       let response: UpstreamResponse | undefined;
@@ -148,6 +167,14 @@ export class AttemptRunner {
       pool.markFailure(node, quotaHit ? 429 : status, parseRetryAfterHeader(response?.headers, errorBody), this.cooldownSeconds);
       lastResponse = response;
       lastError = error;
+    }
+    if (lastResponse !== undefined && lastResponse.status === 429 && !lastResponse.headers.has("retry-after")) {
+      const retryMs = pool.earliestCooldownRemainingMs();
+      if (retryMs > 0) {
+        const headers = new Headers(lastResponse.headers);
+        headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1000))));
+        lastResponse = { ...lastResponse, headers };
+      }
     }
     return { response: lastResponse, error: lastError, attempts, records, alias: shaped.alias, shaped: shaped.shaped };
   }

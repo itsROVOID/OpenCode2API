@@ -227,7 +227,9 @@ export class CandidateCircuitBreaker {
   }
 
   private setEntry(id: string, entry: BreakerEntry): void {
-    if (!this.entries.has(id) && this.entries.size >= BREAKER_MAX_ENTRIES) {
+    if (this.entries.has(id)) {
+      this.entries.delete(id);
+    } else if (this.entries.size >= BREAKER_MAX_ENTRIES) {
       const oldest = this.entries.keys().next().value;
       if (oldest !== undefined) {
         this.entries.delete(oldest);

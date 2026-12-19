@@ -265,9 +265,11 @@ describe("Cloudflare Worker unlimited endpoints & forwarding", () => {
   it("auto-rotates edge and identity when Worker forward hits a 429 quota wall", async () => {
     // Arrange
     let attempts = 0;
+    const seenUrls: string[] = [];
     const seenAuth: string[] = [];
-    const mockFetch: typeof fetch = async (_input, init) => {
+    const mockFetch: typeof fetch = async (input, init) => {
       attempts += 1;
+      seenUrls.push(typeof input === "string" ? input : input.toString());
       const headers = new Headers(init?.headers);
       seenAuth.push(headers.get("authorization") ?? "");
       if (attempts === 1) {
@@ -297,7 +299,8 @@ describe("Cloudflare Worker unlimited endpoints & forwarding", () => {
     assert.equal(response.status, 200);
     assert.equal(attempts, 2);
     assert.equal(seenAuth[0], "Bearer public");
-    assert.equal(seenAuth[1], "Bearer anonymous");
+    assert.equal(seenAuth[1], "Bearer public");
+    assert.notEqual(seenUrls[0], seenUrls[1]);
     assert.equal(body["id"], "chatcmpl_ok");
     assert.equal(typeof response.headers.get("x-opencode-edge"), "string");
   });

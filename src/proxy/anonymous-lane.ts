@@ -30,6 +30,29 @@ type AnonCandidate =
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+export function buildCooldownResponse(retryAfterSec: number): UpstreamResponse {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      error: {
+        message: "Upstream rate limit cooldown active. Retry later.",
+        type: "rate_limit_error",
+      },
+    }),
+  );
+  return {
+    status: 429,
+    headers: new Headers({
+      "Content-Type": "application/json",
+      "Retry-After": String(retryAfterSec),
+    }),
+    stream: {
+      async *[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+        yield bytes;
+      },
+    },
+  };
+}
+
 // attemptOpenCodeAnonymous performs one anonymous attempt against an OpenCode lane.
 export async function attemptOpenCodeAnonymous(
   metrics: Metrics,
@@ -112,19 +135,37 @@ export async function runAnonymousLane(params: {
     })),
   ];
 
-  const earliest = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
-  if (earliest > 0 && earliest <= MAX_BOUNDED_WAIT_MS) {
-    const waitMs = computeJitteredWaitMs(earliest);
-    if (waitMs > 0) await sleep(waitMs);
+  let ready = rawCandidates.filter((c) => !params.breaker.isCooling(c.id));
+  if (ready.length === 0) {
+    const earliest = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
+    if (earliest > MAX_BOUNDED_WAIT_MS) {
+      return {
+        response: buildCooldownResponse(Math.max(1, Math.ceil(earliest / 1000))),
+        error: undefined,
+        attempts: 0,
+        records: [],
+        alias: "",
+        shaped: false,
+      };
+    }
+    if (earliest > 0) {
+      const waitMs = computeJitteredWaitMs(earliest);
+      if (waitMs > 0) await sleep(waitMs);
+    }
+    ready = rawCandidates.filter((c) => !params.breaker.isCooling(c.id));
+    if (ready.length === 0 && rawCandidates.length > 0) {
+      const probe = params.breaker.order(rawCandidates, (c) => c.id)[0];
+      if (probe !== undefined) ready = [probe];
+    }
   }
 
-  const ordered = params.breaker.order(rawCandidates, (c) => c.id);
-  const maxHops = Math.max(MAX_HOP_TRIES, ordered.length) - 1;
+  const attemptList = ready.slice(0, MAX_HOP_TRIES);
+  const maxHops = Math.max(0, attemptList.length - 1);
   let attempts = 0;
 
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
-    const candidate = ordered[(hopAttempt - 1) % ordered.length];
+    const candidate = attemptList[hopAttempt - 1];
     if (candidate === undefined) {
       return {
         status: 502,
@@ -193,9 +234,18 @@ export async function runAnonymousLane(params: {
   }, maxHops);
 
   const final = guarded.value;
+  let finalResponse = final.response;
+  if (finalResponse !== undefined && finalResponse.status === 429 && !finalResponse.headers.has("retry-after")) {
+    const retryMs = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
+    if (retryMs > 0) {
+      const headers = new Headers(finalResponse.headers);
+      headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1000))));
+      finalResponse = { ...finalResponse, headers };
+    }
+  }
   return {
-    response: final.response,
-    error: final.response !== undefined && final.response.status < 300 ? undefined : final.error,
+    response: finalResponse,
+    error: finalResponse !== undefined && finalResponse.status < 300 ? undefined : final.error,
     attempts,
     records,
     alias: final.alias,

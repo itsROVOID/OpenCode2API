@@ -120,10 +120,21 @@ export async function handleCompletion(
     if (outcome.status < 200 || outcome.status >= 300) {
       meta.outcome = outcome.status >= 500 ? "server_error" : "client_error";
       const text = await readAll(outcome.stream);
-      response.writeHead(outcome.status, {
+      const errorHeaders: Record<string, string> = {
         "Content-Type":
           outcome.headers.get("content-type") ?? "application/json",
-      });
+      };
+      if (outcome.status === 429 || outcome.status === 503) {
+        const retryAfter = safeRateLimitHeader(outcome.headers.get("retry-after"));
+        if (retryAfter !== undefined) {
+          errorHeaders["Retry-After"] = retryAfter;
+        }
+        const rateLimitReset = safeRateLimitHeader(outcome.headers.get("x-ratelimit-reset"));
+        if (rateLimitReset !== undefined) {
+          errorHeaders["x-ratelimit-reset"] = rateLimitReset;
+        }
+      }
+      response.writeHead(outcome.status, errorHeaders);
       response.end(text);
       return;
     }
@@ -207,6 +218,22 @@ export async function handleCompletion(
   }
 }
 
+// safeRateLimitHeader strips oversized or control-character values and clamps
+// numeric delta-second values to 3600s.
+function safeRateLimitHeader(raw: string | null): string | undefined {
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.length > 64 || /[\r\n\x00-\x1f\x7f]/.test(trimmed)) {
+    return undefined;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (!Number.isFinite(secs) || secs <= 0) return undefined;
+    return String(Math.min(secs, 3600));
+  }
+  return trimmed;
+}
+
 // callUpstream walks the route's lanes until one of them answers.
 async function callUpstream(
   gateway: Gateway,
@@ -216,6 +243,7 @@ async function callUpstream(
   model: string,
   meta: RequestMeta,
 ): Promise<UpstreamOutcome | undefined> {
+  let lastResponse: UpstreamOutcome | undefined;
   if (route.anonymous) {
     const result = await gateway.runner.runAnonymous(
       route.protocol,
@@ -227,17 +255,20 @@ async function callUpstream(
     meta.attempts += result.attempts;
     meta.anonymous = true;
     meta.channel = "anonymous";
-    if (result.response !== undefined && result.response.status < 300) {
-      return {
+    if (result.response !== undefined) {
+      const outcome: UpstreamOutcome = {
         ...result.response,
         alias: result.alias,
         shaped: result.shaped,
         upstreamProtocol: result.upstreamProtocol,
       };
+      if (outcome.status < 300) {
+        return outcome;
+      }
+      lastResponse = outcome;
     }
   }
   const tiers = route.keyTiers.length > 0 ? route.keyTiers : [route.tier];
-  let lastResponse: UpstreamOutcome | undefined;
   for (const tier of tiers) {
     const result = await gateway.runner.runTier(
       tier,
