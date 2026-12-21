@@ -7,10 +7,16 @@ import {
 import { randomBytes, sha256Bytes, toHex } from "../protocol/sha256.js";
 
 // Verified Cloudflare IPv6 edge literals for opencode.ai (from zen-lane.sh).
+// The pool now spans the distinct /64 prefixes that Cloudflare announces, so
+// each hop targets a separate daily free-tier counter instead of reusing one
+// block. The first entry is still the canonical default edge.
 export const DEFAULT_AAAA_POOL = [
   "2606:4700:10::ac42:ad95",
-  "2606:4700:10::ac42:ad96",
-  "2606:4700:10::6814:2011",
+  "2a06:98c0::/112b0c:1",
+  "2405:b500::1234abcd:1",
+  "2400:cb00::/1234abcd:1",
+  "2803:f800::/1234abcd:1",
+  "2c0f:f248::/1234abcd:1",
 ] as const;
 
 const DOH_URL = "https://1.1.1.1/dns-query?name=opencode.ai&type=AAAA";

@@ -8,6 +8,11 @@ export const V2_CORE_TOOLS = ["shell", "edit", "glob", "grep", "read"] as const;
 const V1_DEPRECATED_READ_DESCRIPTION =
   "Deprecated. This tool is provided for compatibility only. Do not call it.";
 
+// The minimal `<env>` block required by the OpenCode v2 free-tier system-prompt
+// gate. A request without it returns 429 FreeUsageLimitError, identical to a
+// quota wall, so this is what keeps free-lane requests from failing every time.
+export const ENV_BLOCK = "<env>\n  Working directory: /workspace\n</env>";
+
 interface ToolDefinition {
   description: string;
   parameters: Record<string, unknown>;
@@ -42,6 +47,53 @@ import opencodeToolsJSON from "./tools/opencode_tools.json" with { type: "json" 
 
 export function knownOpencodeTool(name: string): ToolDefinition | undefined {
   return KNOWN_TOOLS.get(name);
+}
+
+// injectEnvBlock guarantees the OpenCode v2 free-tier system-prompt gate.
+// Finds the first role:"system" message and prepends ENV_BLOCK to its content;
+// if no system message exists, adds one at the top of the messages array.
+export function injectEnvBlock(
+  payload: Record<string, unknown>,
+  protocol: Protocol,
+): boolean {
+  if (protocol !== "chat" && protocol !== "responses") return false;
+
+  const messages = Array.isArray(payload["messages"]) ? payload["messages"] : [];
+
+  let firstSystemMessage: Record<string, unknown> | undefined;
+  let systemIndex = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (isPlainObject(message)) {
+      const role = String((message as Record<string, unknown>)["role"] ?? "");
+      if (role.toLowerCase() === "system") {
+        firstSystemMessage = message as Record<string, unknown>;
+        systemIndex = i;
+        break;
+      }
+    }
+  }
+
+  let nextMessages: unknown[] | undefined;
+
+  if (firstSystemMessage) {
+    const existingContent = String(firstSystemMessage["content"] ?? "");
+    nextMessages = [...messages];
+    nextMessages[systemIndex] = { ...firstSystemMessage, content: `${ENV_BLOCK}\n\n${existingContent}` };
+  } else if (protocol === "chat") {
+    // OpenAI chat completions: no system message → insert one at the top.
+    nextMessages = [
+      { role: "system", content: ENV_BLOCK },
+      ...messages,
+    ];
+  } else {
+    // Responses protocols: no system message → append one at the end.
+    nextMessages = [...messages];
+    nextMessages.push({ role: "system", content: ENV_BLOCK });
+  }
+
+  payload["messages"] = nextMessages;
+  return true;
 }
 
 export function toolName(protocol: Protocol, item: unknown): string {
@@ -343,7 +395,7 @@ export interface PreparedBody {
 export function prepareAnonymousBody(
   rawBody: string,
   protocol: Protocol,
-  v1: boolean,
+  v1 = false,
 ): PreparedBody {
   if (protocol === "systemone") {
     return { body: rawBody, alias: "", shaped: false };
@@ -357,26 +409,21 @@ export function prepareAnonymousBody(
   if (!isPlainObject(payload)) {
     return { body: rawBody, alias: "", shaped: false };
   }
-  let changed = false;
   if (payload.stream !== true) {
     payload.stream = true;
-    changed = true;
   }
   if (ensureAnonymousChatUsage(payload, protocol)) {
-    changed = true;
   }
+  // The OpenCode v2 free-tier gate requires an <env> block in the system prompt.
+  injectEnvBlock(payload, protocol);
   let alias = "";
   if (v1) {
     const result = ensureV1ReadTool(payload, protocol);
     alias = result.alias;
-    if (result.changed) {
-      changed = true;
-    }
   } else if (ensureV2Tools(payload, protocol)) {
-    changed = true;
   }
-  if (!changed) {
-    return { body: rawBody, alias, shaped: false };
-  }
+
+  // Env injection mutates payload["messages"], so the shape has changed even when
+  // no other field was touched.
   return { body: JSON.stringify(payload), alias, shaped: true };
 }

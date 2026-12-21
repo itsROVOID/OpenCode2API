@@ -7,6 +7,7 @@ import { convertResponse } from "../src/protocol/response.js";
 import { decodeBridgeResponse } from "../src/protocol/response-decode.js";
 import { encodeBridgeResponse } from "../src/protocol/response-encode.js";
 import { ProtocolError } from "../src/protocol/error.js";
+import { prepareAnonymousBody } from "../src/protocol/tools.js";
 
 describe("decodeBridgeRequest (chat)", () => {
   it("decodes a user message", () => {
@@ -286,5 +287,45 @@ describe("response codec", () => {
     // Assert
     const choices = encoded["choices"] as Record<string, unknown>[];
     assert.equal(choices[0]?.["finish_reason"], "stop");
+  });
+});
+
+describe("free-lane env gate (RED regression)", () => {
+  it("free-lane chat body gains an <env> block that satisfies the v2 free-tier system-prompt gate", () => {
+    // Arrange: a plain OpenAI-compatible chat request with no system prompt,
+    // as delivered to the Cloudflare Worker's anonymous lane.
+    const raw = JSON.stringify({
+      model: "deepseek-v4.1-flash",
+      stream: true,
+      messages: [{ role: "user", content: "hello" }],
+    });
+
+    // Act
+    const prepared = prepareAnonymousBody(raw, "chat");
+
+    // Assert: the v2 free-tier gate requires a minimal <env> block in the
+    // system prompt. The shaped body must carry one, with an opening tag, a
+    // "Working directory:" line and a closing tag, or every free-lane request
+    // is rejected with 429 FreeUsageLimitError (identical to a quota wall).
+    const shape = prepared.shaped;
+    assert.equal(shape, true, "free-lane body must be shaped");
+
+    const parsed: Record<string, unknown> = JSON.parse(prepared.body);
+    const messages = Array.isArray(parsed["messages"]) ? parsed["messages"] : [];
+    let firstSystemMessage: Record<string, unknown> | undefined;
+    for (const message of messages) {
+      if (message && typeof message["role"] === "string" && message["role"] === "system") {
+        firstSystemMessage = message as Record<string, unknown>;
+      }
+    }
+    const systemText: string = typeof firstSystemMessage?.content === "string" ? firstSystemMessage.content : "";
+    assert.ok(
+      systemText.includes("<env>"),
+      "shaped free-lane body must contain the required <env> block",
+    );
+    assert.ok(
+      systemText.includes("Working directory:"),
+      "<env> block must include a Working directory: line",
+    );
   });
 });
