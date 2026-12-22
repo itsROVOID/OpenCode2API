@@ -109,6 +109,7 @@ export async function sendRequest(
         request.headers,
         request.body,
         controller.signal,
+        edge,
       );
     }
     const init = buildEdgeFetchInit(

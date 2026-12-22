@@ -1,5 +1,6 @@
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
+import https from "node:https";
 import { KeyPool } from "../src/auth/key-pool.js";
 import { DEFAULT_CONFIG, cloneConfig } from "../src/config/defaults.js";
 import { Gateway } from "../src/server/gateway.js";
@@ -703,6 +704,127 @@ describe("rate-limit resilience (RED regression suite)", () => {
       assert.equal(new Set(prefixes).size, prefixes.length, "every hop must use a distinct /64 prefix");
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("Node daemon native HTTPS lane steers quota-wall hops to fresh edges so prompts do not enter cooldown", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    cfg.anonymous = true;
+    cfg.zen_keys = [];
+    cfg.go_keys = [];
+    const gateway = new Gateway(cfg);
+
+    const seenHosts: string[] = [];
+    const seenAddresses: string[] = [];
+    const seenAgents: unknown[] = [];
+    const perAddress = new Map<string, number>();
+    const maxRequestsPerEdge = 2;
+    type FakeResponse = {
+      statusCode: number;
+      headers: Record<string, string>;
+      [Symbol.asyncIterator](): AsyncIterator<Uint8Array>;
+    };
+    const fakeRequest = (
+      options: Record<string, unknown>,
+      callback: (res: FakeResponse) => void,
+    ) => {
+      const hostname = String(options["hostname"] ?? "");
+      seenHosts.push(hostname);
+      seenAgents.push(options["agent"]);
+      const lookup = options["lookup"] as
+        | ((
+            host: string,
+            lookupOptions: { all?: boolean },
+            done: (...args: unknown[]) => void,
+          ) => void)
+        | undefined;
+      let address = "192.0.2.1";
+      let family = 4;
+      if (typeof lookup === "function") {
+        lookup(hostname, { all: true }, (err, resolved) => {
+          if (err === null && Array.isArray(resolved)) {
+            const first = resolved[0] as
+              | { address?: unknown; family?: unknown }
+              | undefined;
+            if (first !== undefined && typeof first.address === "string") {
+              address = first.address;
+              family = Number(first.family);
+            }
+          }
+        });
+        assert.equal(family, 6, "the selected /64 edge must be resolved as IPv6");
+      }
+      seenAddresses.push(address);
+      const count = (perAddress.get(address) ?? 0) + 1;
+      perAddress.set(address, count);
+      const status = count > maxRequestsPerEdge ? 429 : 200;
+      const body =
+        status === 200
+          ? '{"id":"chatcmpl_ok","choices":[]}'
+          : '{"type":"error","error":{"type":"FreeUsageLimitError","message":"You\'ve used today\'s free messages."}}';
+      const headers: Record<string, string> =
+        status === 200
+          ? { "content-type": "application/json" }
+          : { "content-type": "application/json", "retry-after": "43200" };
+      const req = {
+        on() {
+          return req;
+        },
+        end() {
+          queueMicrotask(() => {
+            callback({
+              statusCode: status,
+              headers,
+              async *[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+                yield new TextEncoder().encode(body);
+              },
+            });
+          });
+        },
+      };
+      return req;
+    };
+
+    try {
+      mock.method(
+        https,
+        "request",
+        fakeRequest as unknown as typeof https.request,
+      );
+      const ids = createLaneIdentity("gw").ids;
+      const body = JSON.stringify({
+        model: "deepseek-v4.1-flash-free",
+        messages: [{ role: "user", content: "hi" }],
+      });
+      for (let index = 1; index <= 3; index += 1) {
+        const outcome = await gateway.runner.runAnonymous(
+          "chat",
+          body,
+          ids,
+          `req_node_edge_${index}`,
+          "deepseek-v4.1-flash-free",
+        );
+        assert.equal(
+          outcome.response?.status,
+          200,
+          `prompt ${index} must rotate to a fresh edge instead of cooling both lanes`,
+        );
+      }
+      assert.ok(
+        seenHosts.every((host) => host === "opencode.ai"),
+        "edge steering must preserve the upstream hostname for SNI and certificate validation",
+      );
+      assert.ok(
+        seenAgents.every((agent) => agent === false),
+        "edge-pinned requests must avoid keep-alive agents that reuse the previous edge socket",
+      );
+      const distinctPrefixes = new Set(seenAddresses.map((edge) => normalizePrefix64(edge)));
+      assert.ok(
+        distinctPrefixes.size >= 2,
+        `quota-wall hops must resolve distinct /64 edges, got ${[...distinctPrefixes].join(", ")}`,
+      );
+    } finally {
+      mock.restoreAll();
     }
   });
 });

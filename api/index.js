@@ -5091,7 +5091,8 @@ async function peekErrorBody(stream, maxBytes = 4096) {
 }
 
 // src/proxy/node-https.ts
-import { request as httpsRequest } from "node:https";
+import https from "node:https";
+import { isIP } from "node:net";
 var OPENCODE_TLS_CIPHERS = [
   "TLS_AES_128_GCM_SHA256",
   "TLS_AES_256_GCM_SHA384",
@@ -5111,28 +5112,83 @@ var OPENCODE_TLS_CIPHERS = [
   "AES128-SHA",
   "AES256-SHA"
 ].join(":");
-function sendHttpsWithOpenCodeCiphers(url, headers, body, signal) {
-  const target = new URL(url);
-  const outgoing = {};
-  headers.forEach((value, name) => {
-    outgoing[name] = value;
-  });
-  if (!headers.has("content-length")) {
-    outgoing["content-length"] = String(Buffer.byteLength(body));
+var EDGE_CONNECT_TIMEOUT_MS = 5e3;
+var EDGE_CONNECT_TIMEOUT_CODE = "EEDGECONNECTTIMEOUT";
+var RETRYABLE_EDGE_ERROR_CODES = /* @__PURE__ */ new Set([
+  EDGE_CONNECT_TIMEOUT_CODE,
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "EHOSTDOWN",
+  "EADDRNOTAVAIL",
+  "ECONNREFUSED"
+]);
+function parseEdge(edge) {
+  const address = edge.trim();
+  if (isIP(address) !== 6) {
+    return void 0;
   }
+  const first = address.startsWith("::") ? "0" : address.split(":")[0] ?? "";
+  const hextet = Number.parseInt(first, 16);
+  if (!Number.isFinite(hextet) || (hextet & 57344) !== 8192) {
+    return void 0;
+  }
+  return { address, family: 6 };
+}
+function edgeLookup(edge) {
+  return (_hostname, options, callback) => {
+    if (options.all === true) {
+      callback(null, [{ address: edge.address, family: edge.family }]);
+      return;
+    }
+    callback(null, edge.address, edge.family);
+  };
+}
+function isRetryableEdgeError(error) {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const candidate = error;
+  if (typeof candidate.code === "string" && RETRYABLE_EDGE_ERROR_CODES.has(candidate.code)) {
+    return true;
+  }
+  if (Array.isArray(candidate.errors) && candidate.errors.length > 0) {
+    return candidate.errors.every(isRetryableEdgeError);
+  }
+  return false;
+}
+function bareHostname(hostname) {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+}
+function requestOnce(target, headers, body, edge, disableKeepAlive, signal, connectTimeoutMs) {
   return new Promise((resolve3, reject) => {
-    const req = httpsRequest(
+    const servernameHost = bareHostname(target.hostname);
+    const edgeOptions = disableKeepAlive ? {
+      agent: false,
+      ...isIP(servernameHost) === 0 ? { servername: servernameHost } : {},
+      ...edge !== void 0 ? { lookup: edgeLookup(edge) } : {}
+    } : {};
+    let connectTimer;
+    const clearConnectTimer = () => {
+      if (connectTimer !== void 0) {
+        clearTimeout(connectTimer);
+        connectTimer = void 0;
+      }
+    };
+    const req = https.request(
       {
         protocol: target.protocol,
         hostname: target.hostname,
         port: target.port,
         path: `${target.pathname}${target.search}`,
         method: "POST",
-        headers: outgoing,
+        headers: { ...headers },
         ciphers: OPENCODE_TLS_CIPHERS,
-        ...signal !== void 0 ? { signal } : {}
+        ...signal !== void 0 ? { signal } : {},
+        ...edgeOptions
       },
       (res) => {
+        clearConnectTimer();
         const responseHeaders2 = new Headers();
         for (const [name, value] of Object.entries(res.headers)) {
           if (Array.isArray(value)) {
@@ -5150,8 +5206,73 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal) {
         });
       }
     );
-    req.on("error", reject);
+    req.on("error", (error) => {
+      clearConnectTimer();
+      reject(error);
+    });
+    if (edge !== void 0 && connectTimeoutMs > 0) {
+      connectTimer = setTimeout(() => {
+        connectTimer = void 0;
+        const timeoutError = Object.assign(
+          new Error(`edge ${edge.address} connect timed out`),
+          { code: EDGE_CONNECT_TIMEOUT_CODE }
+        );
+        req.destroy(timeoutError);
+      }, connectTimeoutMs);
+      req.on("socket", (socket) => {
+        if (!socket.connecting) {
+          clearConnectTimer();
+          return;
+        }
+        socket.once("connect", clearConnectTimer);
+      });
+    }
     req.end(body);
+  });
+}
+function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS) {
+  const target = new URL(url);
+  const outgoing = {};
+  headers.forEach((value, name) => {
+    outgoing[name] = value;
+  });
+  if (!headers.has("content-length")) {
+    outgoing["content-length"] = String(Buffer.byteLength(body));
+  }
+  const edgeTarget = parseEdge(edge);
+  if (edgeTarget === void 0) {
+    return requestOnce(target, outgoing, body, void 0, false, signal, 0);
+  }
+  return requestOnce(
+    target,
+    outgoing,
+    body,
+    edgeTarget,
+    true,
+    signal,
+    edgeConnectTimeoutMs
+  ).catch((error) => {
+    if (signal?.aborted === true || !isRetryableEdgeError(error)) {
+      throw error;
+    }
+    return requestOnce(
+      target,
+      outgoing,
+      body,
+      void 0,
+      true,
+      signal,
+      0
+    ).catch((fallbackError) => {
+      if (signal?.aborted === true || !(fallbackError instanceof Error)) {
+        throw fallbackError;
+      }
+      const edgeMessage = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `edge ${edgeTarget.address} failed (${edgeMessage}); fallback failed: ${fallbackError.message}`,
+        { cause: fallbackError }
+      );
+    });
   });
 }
 
@@ -5178,7 +5299,8 @@ async function sendRequest(baseURL, protocol, body, ids, key, timeoutSeconds, ed
         request.url,
         request.headers,
         request.body,
-        controller.signal
+        controller.signal,
+        edge
       );
     }
     const init = buildEdgeFetchInit(
@@ -8613,7 +8735,7 @@ function writeJSON(response, status, body) {
 }
 
 // src/relay/server.ts
-import { Agent as HttpsAgent, request as httpsRequest2 } from "node:https";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 import { once } from "node:events";
 var MAX_RELAY_BODY = 32 * 1024 * 1024;
@@ -8657,7 +8779,7 @@ var DEFAULT_RELAY_CONFIG = {
 };
 function createDefaultSender(agent) {
   return (input, signal) => new Promise((resolve3, reject) => {
-    const req = httpsRequest2(
+    const req = httpsRequest(
       {
         protocol: input.url.protocol,
         hostname: input.url.hostname,
