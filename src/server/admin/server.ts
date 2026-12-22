@@ -23,7 +23,9 @@ import type { ConfigStore } from "../../config/store.js";
 // The security headers every response carries.
 export const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy":
-    "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:;",
+    // The WebUI is one self-contained HTML document with inline <style>,
+    // <script>, and style attributes, so both directives must allow inline.
+    "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob: https:;",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
