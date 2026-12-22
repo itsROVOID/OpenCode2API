@@ -1,49 +1,8 @@
 services:
-  # 1. Proxy only (Vercel-equivalent Node API + WebUI disabled on single port)
+  # Combined Proxy + TLS Relay on one port (recommended).
+  # Set Worker UPSTREAM_RELAY to this service URL.
   - type: web
-    name: opencode2api-proxy
-    runtime: node
-    plan: free
-    buildCommand: npm ci && npm run build
-    startCommand: node dist/cli.js start
-    healthCheckPath: /healthz
-    envVars:
-      - key: NODE_VERSION
-        value: "26"
-      - key: ANONYMOUS
-        value: "true"
-      - key: WEBUI_ENABLED
-        value: "false"
-      - key: API_KEY
-        sync: false
-      - key: OPENCODE_ZEN_KEYS
-        sync: false
-      - key: OPENCODE_GO_KEYS
-        sync: false
-
-  # 2. Standalone TLS relay for the Cloudflare Worker free lane
-  - type: web
-    name: opencode2api-relay
-    runtime: node
-    plan: free
-    buildCommand: npm ci && npm run build
-    startCommand: node dist/cli.js relay
-    healthCheckPath: /relay/health
-    envVars:
-      - key: NODE_VERSION
-        value: "26"
-      - key: RELAY_AUTH_TOKEN
-        sync: false
-      - key: RELAY_MAX_CONCURRENCY
-        value: "64"
-      - key: RELAY_MAX_QUEUE
-        value: "512"
-      - key: RELAY_MAX_SOCKETS
-        value: "64"
-
-  # 3. Combined Proxy + Relay on one port (set Worker UPSTREAM_RELAY to this URL)
-  - type: web
-    name: opencode2api-all
+    name: opencode2api
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build

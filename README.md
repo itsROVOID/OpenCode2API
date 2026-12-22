@@ -21,24 +21,20 @@
   <b><a href="README.md">English</a></b> • <b><a href="README_ZH.md">简体中文 (Simplified Chinese)</a></b> • <b><a href="README_FA.md">فارسی (Persian)</a></b> • <b><a href="https://opencode2api.rovoid.tech">Website</a></b> • <b><a href="https://opencode2api.rovoid.tech/docs">Documentation</a></b>
 </p>
 
-[Overview](#what-is-opencode2api-proxy) • [Why OpenCode2API?](#why-opencode2api) • [Features](#key-features) • [Quick Start](#quick-start) • [Models](#model-catalog--aliases) • [Clients](#client-integration) • [Architecture](#architecture--structure) • [Guides](#advanced-guides) • [Disclaimer](#disclaimer--legal-notice) • [References](#references--acknowledgements) • [License](#license)
+[Overview](#what-is-opencode2api-proxy) • [Features](#key-features) • [Quick Start](#quick-start) • [Clients](#client-integration) • [Architecture](#architecture--structure) • [Guides](#advanced-guides) • [Disclaimer](#disclaimer--legal-notice) • [References](#references--acknowledgements) • [License](#license)
 
 </div>
 
 ## Table of Contents
 
 - [What is OpenCode2API-Proxy?](#what-is-opencode2api-proxy)
-- [Why OpenCode2API?](#why-opencode2api)
 - [Key Features](#key-features)
 - [Quick Start](#quick-start)
-  - [Method 1: Local Daemon & npm](#method-1-local-daemon--npm)
-  - [Method 2: Built Release](#method-2-built-release)
-  - [Method 3: Cloudflare Workers (Serverless)](#method-3-cloudflare-workers-serverless)
-  - [Method 4: Docker & Self-Hosted (Coolify / Dokploy / Zeabur)](#method-4-docker--self-hosted-coolify--dokploy--zeabur)
-  - [Method 5: Vercel (Proxy + Relay, one deployment)](#method-5-vercel-proxy--relay-one-deployment)
-  - [Method 6: Render Blueprint (Proxy, Relay, or Combined)](#method-6-render-blueprint-proxy-relay-or-combined)
-  - [Method 7: Linux systemd (Proxy, Relay, or Both at once)](#method-7-linux-systemd-proxy-relay-or-both-at-once)
-- [Model Catalog & Aliases](#model-catalog--aliases)
+  - [Method 1: npm](#method-1-npm)
+  - [Method 2: Releases](#method-2-releases)
+  - [Method 3: Cloud](#method-3-cloud)
+  - [Method 4: Docker](#method-4-docker)
+  - [Method 5: VPS](#method-5-vps)
 - [Client Integration](#client-integration)
 - [Architecture & Structure](#architecture--structure)
 - [Advanced Guides](#advanced-guides)
@@ -46,7 +42,7 @@
   - [Automatic Update System](#automatic-update-system)
   - [Protocol Conversion](#protocol-conversion)
   - [Key Rotation & Failure Handling](#key-rotation--failure-handling)
-  - [Unlimited Lane & Self-Healing Architecture](#unlimited-lane--self-healing-architecture)
+  - [Free Tier, Relay & Self-Healing](#free-tier-relay--self-healing)
   - [Environment Variables](#environment-variables)
 - [Development & Testing](#development--testing)
   - [Continuous Integration (CI)](#continuous-integration-ci)
@@ -70,26 +66,10 @@
 
 > **Reference**: Inspired by and referencing the original [jasonxu114514/opencode2api](https://github.com/jasonxu114514/opencode2api) repository.
 
-## Why OpenCode2API?
-
-If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code, Cline, Roo Code, or OpenWebUI**, here is how `itsROVOID/OpenCode2API` compares to standard wrappers and forks:
-
-| Feature / Pain Point | Basic CLI Wrappers & Competing Repos | `itsROVOID/OpenCode2API` |
-| --- | --- | --- |
-| **Protocol Coverage** | OpenAI `/v1/chat/completions` only | **Triple Protocol:** Native OpenAI Chat, `/v1/responses` (reasoning/streams), and native **Anthropic `/v1/messages`** |
-| **Runtime Footprint** | Requires global Node.js + OpenCode CLI subprocess | Single self-contained binary, 1-command Docker / npm, or zero-local-dependency Cloudflare Worker bundle |
-| **Rate Limits & 429s** | Dies when anonymous IP quota hits | Automatic key pooling, exponential cooldown circuit breakers, and DoH IPv6 edge pool rotation across 7,000+ distinct `/64` prefixes |
-| **Tool Calling & Streaming** | Often breaks on SSE or tool schemas | Full native tool-call translation, structured reasoning tokens, and first-event SSE timeout protection |
-| **Context Window Preservation** | Truncates to 200k/256k | Auto-detects and preserves full **1,000,000 token context windows** without down-tiering |
-| **Control Plane** | None (headless terminal logs) | Full-featured Control WebUI & AI Chat Suite with Light/Dark themes, file preview, metrics, and one-click self-updating |
-
 ## Key Features
 
 - **Three Protocols, One Endpoint**: `/v1/chat/completions`, `/v1/responses` and `/v1/messages` all accept the same request body and answer in the protocol the client asked for.
-- **Three Deployment Methods**:
-  - **Local Daemon & npm**: Run globally via npm (`npm install -g opencode2api-proxy`), run directly with `npx`, or run from a cloned repository with a local API endpoint on `127.0.0.1:8080` and control WebUI on `127.0.0.1:8081`.
-  - **Built Release**: Cross-platform ZIP archives for Linux, Windows and macOS on x64 and arm64, each with an example configuration.
-  - **Cloudflare Worker**: A standalone bundle with no Node built-ins, full control WebUI, and self-healing rotation.
+- **Multi-Platform Deployment**: Run from npm, prebuilt releases, Docker, Cloudflare Workers, Vercel, Render, or a VPS (Linux systemd / Windows Scheduled Task). Proxy and Relay can run separately or together on one port (`both`).
 - **Advanced WebUI & AI Chat Suite**:
   - **Interactive AI Chat Panel**: Real-time SSE streaming inference, tool call execution visualization, live process indicator, message jump navigation, timeline groups, and search highlighting.
   - **In-Place Markdown Composer**: Rich-text composer with custom formatting context menu and custom modal hyperlink overlay (zero browser alert popups).
@@ -106,19 +86,19 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
   - HMAC-SHA256 signed stateless session tokens in HTTP-only cookies (`opencode2api_session`) surviving Worker cold-starts.
   - Server state sidecar persistence (`.opencode2api-state.json`) for local daemon sessions, metrics, and logs.
   - SPA routing with history navigation, preserving custom paths (`WEBUI_PATH` / `ADMIN_PATH`) without reload logout.
-- **Model Catalog Discovery & Rich Attributes**:
+- **Dynamic Model Discovery & Rich Attributes**:
   - Discovers models on Zen and Go tiers and learns native protocols, context window lengths, token limits, and input/output modalities.
   - Exposes detailed descriptors on both daemon and Worker `/v1/models` endpoints.
-  - Preserves 1M context windows without down-tiering in free equivalents.
+  - Preserves full model context windows without down-tiering in free equivalents.
 - **Protocol-Native Routing**: A request is sent in the upstream's own protocol, so no conversion happens on the hot path unless the client asked for a different one.
 - **Key Rotation & Cooldown**: A 401, 403 or 429 rotates to the next key of the tier; the failing key is cooled down with an exponential backoff, and a non-retryable 4xx leaves the tier immediately.
 - **OpenCode Self-Healing & Quota Bypass**:
-  - **OpenCode Unlimited Lane**: Discovers live Cloudflare `AAAA` edge pools via DoH (`1.1.1.1/dns-query`), steers Worker subrequests with `cf.resolveOverride`, rotates device/session/project identities on `QuotaExceeded` / `429` walls (up to 12 hops per request), and blacklists burned `/64` prefixes. The default edge pool spans 7,000+ distinct `/64` prefixes derived from Cloudflare's published IPv6 ranges, so successive requests keep claiming fresh daily counters. Group aliases (`auto`, `sota`) resolve to OpenCode free models; the chain never switches provider.
+  - **OpenCode Unlimited Lane**: Rotates device/session/project identities on quota walls across a wide IPv6 edge pool derived from Cloudflare's published ranges. The Node Proxy uses the official OpenCode CLI TLS cipher list, and the TLS Relay lets Cloudflare Workers forward free-lane traffic through a Node runtime. Group aliases resolve to OpenCode free models; the chain never switches provider.
 - **Full SSE Streaming**: Reasoning deltas, tool call arguments and the usage report survive the trip, and a non-streaming client gets the same answer collapsed back into one document.
-- **Complete Vector Branding Suite**: Parametric SVG logo marks, favicons, Apple touch icons, PWA icons, 1200x630 banner, and full OpenGraph/Twitter SEO metadata.
+- **Complete Vector Branding Suite**: Parametric SVG logo marks, favicons, Apple touch icons, PWA icons, banner, and full OpenGraph/Twitter SEO metadata.
 - **Modern Toolchains & Quality**:
-  - Built with **TypeScript 7.0.2** and **Node.js 26 LTS**.
-  - **277 automated unit & integration tests** across 85 test suites.
+  - Built with **TypeScript** and **Node.js**.
+  - Comprehensive automated unit and integration test suite.
 - **Standalone Public Website & Documentation Portal**:
   - Accessible at [opencode2api.rovoid.tech](https://opencode2api.rovoid.tech).
   - Visible Grid aesthetic with responsive interactive dot grid, fluid cursor, and full dark/light theme toggle.
@@ -132,7 +112,9 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
 
 ## Quick Start
 
-### Method 1: Local Daemon & npm
+### Method 1: npm
+
+Works on Linux, Windows, macOS, and any host with Node.js.
 
 #### Step 1: Get an API Key
 
@@ -191,13 +173,15 @@ cp config.example.json config.json
 
 `server_keys` are the keys your clients authenticate with. `zen_keys` and `go_keys` are the keys OpenCode issued you.
 
-Alternatively, provide keys directly via a `.env` file in your working directory without editing JSON:
+Alternatively, provide configuration directly via a `.env` file in your working directory without editing JSON:
 
 ```env
 API_KEY=sk-your-local-key
 OPENCODE_ZEN_KEYS=sk-your-zen-key
 OPENCODE_GO_KEYS=sk-your-go-key
 ```
+
+Environment-only configuration also works without a `config.json` on any platform (`PORT`, `HOST`, `ANONYMOUS`, `API_KEY`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`, and more).
 
 #### Step 4: Start the Router
 
@@ -211,16 +195,23 @@ Or specify a custom port and key:
 opencode2api-proxy start --port 8080 --key sk-my-secret-key
 ```
 
+Additional commands:
+
+```bash
+opencode2api-proxy relay --port 8090 --token <relay-secret>   # TLS relay only
+opencode2api-proxy both --port 8080 --token <relay-secret>    # Proxy + Relay on one port
+```
+
 Your local endpoint is available at `http://127.0.0.1:8080/v1`, and the control WebUI at `http://127.0.0.1:8081`.
 
 ```bash
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-your-local-key" \
   -H "Content-Type: application/json" \
-  -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"<model-id>","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-### Method 2: Built Release
+### Method 2: Releases
 
 Prebuilt archives for every supported platform are attached to each release.
 
@@ -230,22 +221,19 @@ Grab the archive that matches your platform from the [releases page](https://git
 
 | Target | File |
 |---|---|
-| Linux x64 | `opencode2api-proxy-v1.2.0-linux-x64.zip` |
-| Linux arm64 | `opencode2api-proxy-v1.2.0-linux-arm64.zip` |
-| Windows x64 | `opencode2api-proxy-v1.2.0-win-x64.zip` |
-| Windows arm64 | `opencode2api-proxy-v1.2.0-win-arm64.zip` |
-| macOS (Intel) | `opencode2api-proxy-v1.2.0-macos-x64.zip` |
-| macOS (Apple Silicon) | `opencode2api-proxy-v1.2.0-macos-arm64.zip` |
+| Linux x64 / arm64 | `opencode2api-proxy-<version>-linux-<arch>.zip` |
+| Windows x64 / arm64 | `opencode2api-proxy-<version>-win-<arch>.zip` |
+| macOS x64 / arm64 | `opencode2api-proxy-<version>-macos-<arch>.zip` |
 
 #### Step 2: Extract and configure
 
 ```bash
-unzip opencode2api-proxy-v1.2.0-linux-x64.zip -d opencode2api-proxy
+unzip opencode2api-proxy-<version>-linux-<arch>.zip -d opencode2api-proxy
 cd opencode2api-proxy
 mv config.example.json config.json
 ```
 
-Each archive ships a **separate example configuration** named `config.example.json`, so the proxy never overwrites a configuration you already wrote. Rename it to `config.json` and fill in your keys.
+Each archive ships a **separate example configuration** named `config.example.json`, so the proxy never overwrites a configuration you already wrote. Rename it to `config.json` and fill in your keys, or skip it and use environment variables.
 
 #### Step 3: Run
 
@@ -253,33 +241,69 @@ Each archive ships a **separate example configuration** named `config.example.js
 node opencode2api-proxy.js
 ```
 
-On Windows:
+On Windows PowerShell:
 
 ```powershell
 node opencode2api-proxy.js
 ```
 
-The archive runs on any system with **Node.js 26 or newer**. Install it from [nodejs.org](https://nodejs.org/) if you do not have it.
+The same archive works on Linux, Windows, and macOS with **Node.js 26 or newer** (install it from [nodejs.org](https://nodejs.org/)). It also supports the `relay` and `both` commands, and the repository's Cloud/VPS deployment files cover serverless and always-on hosts.
 
-### Method 3: Cloudflare Workers (Serverless)
+### Method 3: Cloud
+
+Cloud platforms run the Proxy and Relay together in one deployment using environment-only configuration. No separate proxy and relay services are needed.
+
+| Platform | Deployment | Recommendation |
+|---|---|---|
+| **Render** | [`render.yaml`](./render.yaml) Blueprint, combined Proxy + Relay on one port | **Recommended** — full Node runtime, TLS relay works out of the box, one service |
+| **Vercel** | Single Node function (`api/index.js`, `vercel.json`) serving Proxy + Relay | Good for light usage; serverless duration/concurrency limits apply |
+| **Cloudflare** | Standalone Worker (`worker/worker.js`) for the Proxy + WebUI | For the free lane, point `UPSTREAM_RELAY` at a combined Render/Vercel/VPS deployment |
+
+#### Render (Recommended)
+
+[`render.yaml`](./render.yaml) defines one ready-to-deploy Render Web Service running `node dist/cli.js both` on a single port:
+
+1. In Render: **New -> Blueprint**, select this repository.
+2. Fill the `sync: false` secrets: `API_KEY`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`.
+3. Deploy. `PORT` is handled automatically; health check is `/healthz`, API is `/v1/*`, and the relay is `/relay/opencode` (health `/relay/health`).
+4. Optionally point a Cloudflare Worker at it with `UPSTREAM_RELAY=https://<your-service>.onrender.com` and `UPSTREAM_RELAY_TOKEN` matching `RELAY_AUTH_TOKEN`.
+
+`WEBUI_ENABLED=false` is set in the Blueprint because Render exposes one port per service. Free Render services spin down after idle periods.
+
+#### Vercel
+
+The repository ships a native Vercel Node function at `api/index.js` (bundled from `src/platform/vercel.ts`) and `vercel.json` rewrites every path to it. Both the Proxy API and the Relay (`/relay/opencode`) are served from the same function.
+
+1. Import the repository into Vercel (Framework preset: **Other**).
+2. Add Environment Variables (Production):
+   - `API_KEY` — client bearer key (recommended)
+   - `ANONYMOUS=true` for the free lane, or `OPENCODE_ZEN_KEYS` / `OPENCODE_GO_KEYS` for keyed tiers
+   - `RELAY_AUTH_TOKEN` — secret for `/relay/opencode` (required if you expose the relay)
+   - `WEBUI_ENABLED=false`, `LOG_LEVEL=info`, `UPSTREAM_*` as needed
+3. Deploy. Endpoints: `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/models`, `/healthz`, `/relay/opencode`, `/relay/health`.
+4. Point a Cloudflare Worker at it with `UPSTREAM_RELAY=https://<your-vercel-domain>` and the same `UPSTREAM_RELAY_TOKEN`.
+
+Vercel Functions have plan-dependent execution-duration limits and shared egress; streaming works, but for long SSE completions or steady free-lane traffic prefer Render or a VPS combined deployment. Rebuild `api/index.js` with `npm run build` after source changes.
+
+#### Cloudflare
 
 Deploy a 24/7 serverless gateway without keeping your computer running.
 
-#### Step 1: Copy the Code
+**Step 1: Copy the Code**
 
 Open [`worker/worker.js`](./worker/worker.js) and copy the entire file contents.
 
-#### Step 2: Create Worker in Cloudflare Dashboard
+**Step 2: Create Worker in Cloudflare Dashboard**
 
 1. Log into the [Cloudflare Dashboard](https://dash.cloudflare.com).
-2. Go to **Workers & Pages** -> **Create application** -> **Create Worker**.
+2. Go to **Workers & Pages -> Create application -> Create Worker**.
 3. Set name to `opencode2api-proxy` and click **Deploy**.
 4. Click **Edit code**, select all existing code, delete it, and paste the copied contents of `worker/worker.js`.
 5. Click **Deploy** in the top right.
 
-#### Step 3: Add Variables & Secrets
+**Step 3: Add Variables & Secrets**
 
-In your Worker, go to **Settings** -> **Variables and Secrets** and configure as needed:
+In your Worker, go to **Settings -> Variables and Secrets** and configure as needed:
 
 | Variable | Type | Default | Description |
 |---|---|---|---|
@@ -287,47 +311,41 @@ In your Worker, go to **Settings** -> **Variables and Secrets** and configure as
 | `ADMIN_PASSWORD` / `WEBUI_PASSWORD` | Secret | `admin` | Password for the control WebUI (change from default in production!) |
 | `WEBUI_PATH` / `ADMIN_PATH` | Text | `/` | Web path where the control panel is served (e.g. `/admin`). When customized, `/` returns API health JSON. |
 | `WEBUI_ENABLED` | Text | `true` | Set to `false` to completely disable the control WebUI |
-| `API_KEY` | Secret | *(None)* | Client bearer authorization key (e.g. `sk-local-key`). Required if clients must authenticate. |
-| `OPENCODE_ZEN_KEYS` | Secret | *(None)* | Your OpenCode Zen key(s). Multiple keys separated by commas. |
-| `OPENCODE_GO_KEYS` | Secret | *(None)* | Your OpenCode Go key(s). Multiple keys separated by commas. |
+| `API_KEY` | Secret | *(None)* | Client bearer authorization key. Required if clients must authenticate. |
+| `OPENCODE_ZEN_KEYS` | Secret | *(None)* | OpenCode Zen key(s), comma-separated. |
+| `OPENCODE_GO_KEYS` | Secret | *(None)* | OpenCode Go key(s), comma-separated. |
 | `CF_API_TOKEN` | Secret | *(None)* | Cloudflare API token with `Workers Scripts: Edit` permission for one-click in-panel updates |
-| `CF_ACCOUNT_ID` | Text | *(Auto-discovered)* | Optional Cloudflare Account ID for updates (auto-discovered if token has access to one account) |
-| `CF_WORKER_NAME` | Text | *(Inferred)* | Optional Worker script name (inferred from `*.workers.dev` subdomain or defaults to `opencode2api-proxy`) |
+| `CF_ACCOUNT_ID` | Text | *(Auto-discovered)* | Optional Cloudflare Account ID for updates |
+| `CF_WORKER_NAME` | Text | *(Inferred)* | Optional Worker script name |
 | `UPSTREAM_ZEN` | Text | `https://opencode.ai/zen` | Zen upstream base URL |
 | `UPSTREAM_GO` | Text | `https://opencode.ai/zen/go` | Go upstream base URL |
 | `UPSTREAM_ANONYMOUS` | Text | `https://opencode.ai/inference` | Anonymous free upstream base URL |
-| `UPSTREAM_RELAY` | Text | *(None)* | Comma-separated Node relay base URL(s) for free-lane requests (see below) |
+| `UPSTREAM_RELAY` | Text | *(None)* | Comma-separated combined Render/Vercel/VPS base URL(s) for free-lane requests |
 | `UPSTREAM_RELAY_TOKEN` | Secret | *(None)* | Shared token sent to the relay as `x-relay-token` |
 
 Click **Save and deploy**.
 
-#### Free Models from a Worker (TLS Relay)
+**Free Models from a Worker (TLS Relay)**
 
-OpenCode's free-tier gate fingerprints the TLS ClientHello cipher list, and Cloudflare Workers `fetch()` cannot customize it. Forward free-lane calls through the bundled Node relay, which uses the official OpenCode CLI cipher order:
+OpenCode's free-tier gate fingerprints the TLS ClientHello cipher list, and Cloudflare Workers `fetch()` cannot customize it. Forward free-lane calls through a combined Render, Vercel, or VPS deployment that runs the bundled Node relay with the official OpenCode CLI cipher order:
 
 ```bash
-# On any Node.js host reachable by the Worker (use a tunnel or public VPS)
+# on a VPS or any Node host (or use the combined Render/Vercel deployment)
 opencode2api-proxy relay --host 0.0.0.0 --port 8090 --token <relay-secret>
-# From a repo checkout:
-npm run relay -- --host 0.0.0.0 --port 8090 --token <relay-secret>
 ```
 
-Then set `UPSTREAM_RELAY` (for example `https://relay1.example.com,https://relay2.example.com`) and `UPSTREAM_RELAY_TOKEN` on the Worker. Relay tuning environment variables: `RELAY_HOST`, `RELAY_PORT` (default `8090`), `RELAY_AUTH_TOKEN` / `RELAY_TOKEN`, `RELAY_ALLOWED_HOSTS` (default `opencode.ai`), `RELAY_MAX_CONCURRENCY` (default `64`), `RELAY_MAX_QUEUE` (default `512`), `RELAY_MAX_SOCKETS` (default equal to concurrency), `RELAY_TIMEOUT_MS` (default `300000`), `RELAY_QUEUE_TIMEOUT_MS` (default `30000`).
+Then set `UPSTREAM_RELAY` (for example `https://relay1.example.com,https://relay2.example.com`) and `UPSTREAM_RELAY_TOKEN` on the Worker. Relay tuning environment variables: `RELAY_HOST`, `RELAY_PORT`, `RELAY_AUTH_TOKEN` / `RELAY_TOKEN`, `RELAY_ALLOWED_HOSTS` (default `opencode.ai`), `RELAY_MAX_CONCURRENCY`, `RELAY_MAX_QUEUE`, `RELAY_MAX_SOCKETS`, `RELAY_TIMEOUT_MS`, `RELAY_QUEUE_TIMEOUT_MS`.
 
-The relay keeps upstream TLS connections alive, bounds in-flight concurrency with a bounded queue (`503` + `Retry-After` when full), streams SSE through untouched, and only forwards to allowlisted `https://` hosts. Multiple relay URLs get their own egress IP buckets: the Worker round-robins across healthy relays, cools a relay returning `429`/`5xx` for its `Retry-After`, fails over to the next relay, and limits relay mode to one candidate pass so a quota wall cannot cascade into twelve retries. `GET /healthz` on the relay reports `active` and `queued` counts.
+The relay keeps upstream TLS connections alive, bounds in-flight concurrency with a bounded queue (`503` + `Retry-After` when full), streams SSE through untouched, and only forwards to allowlisted `https://` hosts. Multiple relay URLs get their own egress IP buckets: the Worker round-robins across healthy relays, cools a relay returning `429`/`5xx` for its `Retry-After`, fails over to the next relay, and limits relay mode to one candidate pass so a quota wall cannot cascade into retries. `GET /relay/health` on the relay reports `active` and `queued` counts.
 
-#### Worker Control Panel
+**Worker Control Panel**
 
 The built-in control panel provides a comprehensive management dashboard:
 
-- **Access URL**: By default, navigate to `https://opencode2api-proxy.<your-subdomain>.workers.dev/` (or custom path like `/admin` if `WEBUI_PATH` is set).
-- **Default Username**: `admin`
-- **Default Password**: `admin`
-- **30-Day Stateless Sessions**: HMAC-SHA256 signed tokens stored in secure HTTP-only cookies (`opencode2api_session`) that survive Worker cold starts and restarts.
-- **Custom Path SPA Routing**: When `WEBUI_PATH="/admin"` is configured:
-  - `GET /` serves `{ "name": "OpenCode2API", "status": "ok", "version": "1.2.0" }` (custom admin path remains private)
-  - `GET /admin` serves the full interactive dashboard with seamless client-side SPA routing
-  - All API routes (`/v1/chat/completions`, etc.) continue serving client requests cleanly
+- **Access URL**: By default, navigate to `https://opencode2api-proxy.<your-subdomain>.workers.dev/` (or a custom path when `WEBUI_PATH` is set).
+- **Default Username / Password**: `admin` / `admin` (change in production).
+- **30-Day Stateless Sessions**: HMAC-SHA256 signed tokens stored in secure HTTP-only cookies that survive Worker cold starts and restarts.
+- **Custom Path SPA Routing**: All API routes continue serving client requests cleanly when `WEBUI_PATH` is customized.
 - **Interactive AI Chat Suite**: Real-time SSE streaming, tool call visualization, rich Markdown formatting, and split-pane file preview.
 - **Theme Switcher**: Instant switching between System, Dark, and Light themes with persistent state.
 - **One-Click Self-Updater**: Check for new releases and update the remote Worker deployment script directly from WebUI Settings with a scoped Cloudflare API token.
@@ -338,9 +356,9 @@ Your Cloudflare Worker API URL:
 https://opencode2api-proxy.<your-subdomain>.workers.dev/v1
 ```
 
-### Method 4: Docker & Self-Hosted (Coolify / Dokploy / Zeabur)
+### Method 4: Docker
 
-Deploy anywhere in 30 seconds with Docker or modern PaaS control panels.
+Docker works on every OS that runs Docker containers — Linux, Windows (Docker Desktop), and macOS — and on container-capable hosts. For serverless platforms use the Cloud methods.
 
 #### Single Command Run
 
@@ -356,6 +374,19 @@ docker run -d \
   node:26-alpine npx -y opencode2api-proxy start
 ```
 
+For a combined Proxy + Relay container on one port:
+
+```bash
+docker run -d \
+  --name opencode2api \
+  -p 8080:8080 \
+  -e PORT=8080 \
+  -e ANONYMOUS=true \
+  -e RELAY_AUTH_TOKEN="your-relay-secret" \
+  --restart unless-stopped \
+  node:26-alpine npx -y opencode2api-proxy both
+```
+
 #### Docker Compose (`docker-compose.yml`)
 
 ```yaml
@@ -363,47 +394,25 @@ services:
   opencode2api:
     image: node:26-alpine
     container_name: opencode2api
-    command: npx -y opencode2api-proxy start
+    command: npx -y opencode2api-proxy both
     ports:
       - "8080:8080"
-      - "8081:8081"
     environment:
+      - PORT=8080
       - OPENCODE_ZEN_KEYS=your-zen-key
       - OPENCODE_GO_KEYS=your-go-key
-      - ADMIN_USERNAME=admin
-      - ADMIN_PASSWORD=your-secure-password
-      - API_KEY=sk-your-client-key # Optional bearer token for clients
+      - API_KEY=sk-your-client-key
+      - RELAY_AUTH_TOKEN=your-relay-secret
     restart: unless-stopped
 ```
 
-### Method 5: Vercel (Proxy + Relay, one deployment)
+Replace `both` with `start` if you only want the proxy (add the WebUI port `8081:8081` and `WEBUI_ENABLED=true` with `ADMIN_PASSWORD`). The same commands work from a Windows, macOS, or Linux Docker host.
 
-This repo ships a native Vercel Node function at `api/index.js` bundled from `src/platform/vercel.ts`, plus `vercel.json` rewriting every path to it. Configuration is environment-only (no `config.json` needed); both the Proxy API and the Relay (`/relay/opencode`) are served from the same function.
+### Method 5: VPS
 
-1. Import the repository into Vercel (Framework preset: **Other**).
-2. Add Environment Variables (Production):
-   - `API_KEY` — client bearer key (optional but recommended)
-   - `ANONYMOUS=true` for the free lane, or `OPENCODE_ZEN_KEYS` / `OPENCODE_GO_KEYS` for keyed tiers
-   - `RELAY_AUTH_TOKEN` — secret for `/relay/opencode` (optional; required if you expose the relay)
-   - `WEBUI_ENABLED=false`, `LOG_LEVEL=info`, `UPSTREAM_*` as needed
-3. Deploy. Endpoints: `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/models`, `/healthz`, and `/relay/opencode` + `/relay/health`.
-4. Point a Cloudflare Worker at it with `UPSTREAM_RELAY=https://<your-vercel-domain>` (base URL auto-appends `/relay/opencode`) and the same `UPSTREAM_RELAY_TOKEN`.
+Run Proxy and Relay together as one service on any VPS or always-on machine. Deploy scripts are provided for both Linux (systemd) and Windows (Scheduled Task), and both support `proxy`, `relay`, or `both` modes.
 
-Note: Vercel Functions have plan-dependent execution-duration limits; streaming works, but for very long SSE completions or high free-lane throughput prefer a VPS/Render combined service. Rebuild `api/index.js` with `npm run build` after source changes (CI/build step should run `npm run build` if deploying from git).
-
-### Method 6: Render Blueprint (Proxy, Relay, or Combined)
-
-[`render.yaml`](./render.yaml) defines three ready-to-deploy Render Web Services (Node runtime, `PORT` auto-detected):
-
-| Service | Start command | Purpose |
-|---|---|---|
-| `opencode2api-proxy` | `node dist/cli.js start` | Proxy API only |
-| `opencode2api-relay` | `node dist/cli.js relay` | Standalone TLS relay (`/relay/opencode`, health `/relay/health`) |
-| `opencode2api-all` | `node dist/cli.js both` | Proxy + Relay on one port (health `/healthz`) |
-
-In Render: **New → Blueprint**, select this repository, and fill the `sync: false` secrets (`API_KEY`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`). Delete services you do not need from `render.yaml` before deploying. `PORT` is honored by both Proxy and Relay automatically; `WEBUI_ENABLED=false` is set because Render exposes one port per service. Free Render services spin down after idle periods.
-
-### Method 7: Linux systemd (Proxy, Relay, or Both at once)
+#### Linux
 
 Native Linux systemd units and an installer live in [`deploy/linux`](./deploy/linux):
 
@@ -420,27 +429,27 @@ Modes:
 - **relay** — TLS relay on `:8090` (`/relay/opencode`, `/relay/health`).
 - **both** — Proxy + Relay on one port (`/v1/*` and `/relay/*`); set `UPSTREAM_RELAY=http://your-host:8080` on a Worker.
 
-On a VPS without systemd (or manually), the same combined mode is just `node dist/cli.js both --port 8080` or `npm run both`; `start --with-relay` / `ENABLE_RELAY=true` also mounts the relay on the start command port.
+#### Windows
 
-## Model Catalog & Aliases
+Native Windows Scheduled Task installer lives in [`deploy/windows`](./deploy/windows). Run from an elevated PowerShell:
 
-The router discovers the models OpenCode publishes on each tier, learns each model's native protocol from OpenCode's capability catalog, and auto-detects **rich attributes** (context window lengths, token limits, input/output modalities, and capabilities). Full **1M context windows** are preserved without down-tiering in free equivalents. You always request a **model id**, and the router picks the lane and the protocol.
-
-| Requested model | Lane | Notes |
-|---|---|---|
-| `deepseek-v4.1-flash` | Zen or Go | Served by the tier that advertises it. |
-| `glm-5.3` | Zen or Go | Served by the tier that advertises it. |
-| `grok-4.6` | Zen or Go | Served by the tier that advertises it. |
-| `kimi-k3` | Zen or Go | Served by the tier that advertises it. |
-| `qwen3.8-max` | Zen or Go | Served by the tier that advertises it. |
-| `claude-haiku-5-5` | Zen or Go | Native protocol is Anthropic Messages. |
-| `*free` | Anonymous | Served on the anonymous lane when it is enabled. |
-
-`GET /v1/models` lists everything the router can serve on both local daemon and Cloudflare Worker, including native protocols, context window limits, input/output modalities, and capabilities:
-
-```bash
-curl http://127.0.0.1:8080/v1/models -H "Authorization: Bearer sk-your-local-key"
+```powershell
+.\deploy\windows\install.ps1 -Mode both -Port 8080
+# or: -Mode proxy | -Mode relay -RelayPort 8090
 ```
+
+The installer builds `dist/cli.js`, copies it to `C:\ProgramData\OpenCode2API\opencode2api-proxy.js`, writes secret env files (`proxy.env`, `relay.env`, or `all.env`) in the same directory, creates a launcher script, and registers/starts a Scheduled Task (`OpenCode2API-proxy`, `OpenCode2API-relay`, or `OpenCode2API-both`) at system startup under `SYSTEM`.
+
+Options: `-Mode`, `-InstallDir`, `-NodePath`, `-BindHost`, `-Port`, `-RelayPort`, `-Token`, `-SkipBuild`.
+
+Modes:
+- **proxy** — API daemon on `:8080` (API only by default; set `WEBUI_ENABLED=true`, `ADMIN_PASSWORD`, and `WEBUI_PORT` in `proxy.env` if wanted).
+- **relay** — TLS relay on `:8090` (`/relay/opencode`, `/relay/health`).
+- **both** — Proxy + Relay on one port (`/v1/*` and `/relay/*`); set `UPSTREAM_RELAY=http://your-host:8080` on a Worker.
+
+Manage the task with `Get-ScheduledTask -TaskName OpenCode2API-both`, `Start-ScheduledTask`, and `Stop-ScheduledTask`; logs are written to `<InstallDir>\<mode>.log`.
+
+On any VPS without a service manager (or manually), the same combined mode is `node dist/cli.js both --port 8080` or `npm run both`; `start --with-relay` / `ENABLE_RELAY=true` also mounts the relay on the start command port.
 
 ## Client Integration
 
@@ -454,7 +463,7 @@ Use OpenCode Zen & Go models inside Cursor as your primary coding and agent mode
 3. Set URL and Key:
    - **Base URL**: `http://127.0.0.1:8080/v1` (or your Cloudflare Worker URL `https://your-worker.workers.dev/v1`)
    - **API Key**: `sk-your-local-key` (or dummy string if `API_KEY` is not set)
-4. Add model IDs: `deepseek-v4.1-flash`, `glm-5.3`, `kimi-k3`, `qwen3.8-max`, `claude-haiku-5-5`.
+4. Add model IDs from your `/v1/models` listing.
 5. Enable them in the model dropdown to code with full tool calling and streaming.
 
 </details>
@@ -467,7 +476,7 @@ Point Anthropic's official terminal coding agent (`claude`) at your OpenCode rou
 ```bash
 export ANTHROPIC_BASE_URL="http://127.0.0.1:8080"
 export ANTHROPIC_AUTH_TOKEN="sk-your-local-key"
-export ANTHROPIC_MODEL="claude-haiku-5-5" # or deepseek-v4.1-flash / glm-5.3
+export ANTHROPIC_MODEL="<model-id>" # pick any model from /v1/models
 claude
 ```
 
@@ -483,12 +492,11 @@ In VS Code extension settings, select **OpenAI Compatible** or **Anthropic Compa
   "apiProvider": "openai",
   "openaiApiBase": "http://127.0.0.1:8080/v1",
   "openaiApiKey": "sk-your-local-key",
-  "openaiModelId": "deepseek-v4.1-flash",
-  "contextWindow": 1000000
+  "openaiModelId": "<model-id>"
 }
 ```
 
-*Note: OpenCode2API preserves full 1M context windows without truncation or forced down-tiering.*
+*Note: OpenCode2API preserves the model's context window without truncation or forced down-tiering.*
 
 </details>
 
@@ -517,7 +525,7 @@ client = OpenAI(
 )
 
 response = client.chat.completions.create(
-    model="deepseek-v4.1-flash",
+    model="<model-id>",
     messages=[{"role": "user", "content": "Write a binary search in Python."}],
     stream=True,
 )
@@ -535,7 +543,7 @@ client = Anthropic(
 )
 
 message = client.messages.create(
-    model="claude-haiku-5-5",
+    model="<model-id>",
     max_tokens=1024,
     messages=[{"role": "user", "content": "Explain SSE streaming."}],
 )
@@ -549,7 +557,7 @@ print(message.content[0].text)
 
 ```toml
 # ~/.codex/config.toml
-model = "deepseek-v4.1-flash"
+model = "<model-id>"
 model_provider = "opencode2api"
 
 [model_providers.opencode2api]
@@ -575,11 +583,11 @@ wire_api = "responses"
         "apiKey": "sk-your-local-key"
       },
       "models": {
-        "deepseek-v4.1-flash": { "name": "DeepSeek v4.1 Flash" }
+        "<model-id>": { "name": "My Model" }
       }
     }
   },
-  "model": "opencode2api/deepseek-v4.1-flash"
+  "model": "opencode2api/<model-id>"
 }
 ```
 
@@ -594,7 +602,7 @@ Add a custom OpenAI provider:
 |---|---|
 | API address | `http://127.0.0.1:8080/v1` |
 | API key | `sk-your-local-key` |
-| Model | `deepseek-v4.1-flash` |
+| Model | `<model-id>` |
 
 </details>
 
@@ -609,14 +617,15 @@ Point the client at `http://127.0.0.1:8080/v1` and use `sk-your-local-key` as th
 
 ```
 OpenCode2API-Proxy/
-├── assets/images/                # Vector logo suite, favicons, touch icons, and 1200x630 banner
+├── assets/images/                # Vector logo suite, favicons, touch icons, and banner
 ├── src/
 │   ├── types/
 │   │   ├── config.ts             # Configuration, tier, protocol and log-level contracts
 │   │   └── inference.ts          # The protocol-neutral bridge model
 │   ├── config/
-│   │   ├── defaults.ts           # Default configuration and the SOTA model list
+│   │   ├── defaults.ts           # Default configuration
 │   │   ├── env-keys.ts           # Environment variable and .env parsing with auto-tier classification
+│   │   ├── platform.ts           # Environment-only config and PaaS port/host overrides
 │   │   ├── version.ts            # Semantic version and release configuration
 │   │   ├── schema.ts             # The strict configuration schema
 │   │   ├── normalize.ts          # The single validation point
@@ -639,8 +648,15 @@ OpenCode2API-Proxy/
 │   │   ├── model-metadata.ts     # Rich attribute normalization, context detection & capability parser
 │   │   ├── catalog-refresh.ts    # The refresh timer
 │   │   ├── attempt-runner.ts     # The key rotation and the cooldown
+│   │   ├── attempt-helpers.ts    # Upstream request sending and shaping
+│   │   ├── node-https.ts         # OpenCode CLI TLS cipher transport for Node
 │   │   ├── request-shaping.ts    # The per-lane request shaping
 │   │   └── delivery.ts           # The response relay and the conversion
+│   ├── relay/
+│   │   └── server.ts             # Node TLS relay (auth, allowlist, concurrency queue, keep-alive)
+│   ├── platform/
+│   │   ├── app.ts                # Serverless handler serving Proxy + Relay
+│   │   └── vercel.ts             # Vercel function entrypoint
 │   ├── auth/
 │   │   └── key-pool.ts           # The key pool with its cooldown
 │   ├── unlimited/
@@ -670,20 +686,28 @@ OpenCode2API-Proxy/
 │   │   ├── script-skeleton.ts    # Instant skeleton loading states across routes and panels
 │   │   └── styles-*.ts           # Modular stylesheets adhering strictly to <=300 line ceiling
 │   ├── cli/
-│   │   ├── index.ts              # The CLI entrypoint
-│   │   └── commands/start.ts     # The daemon command
+│   │   ├── index.ts              # The CLI entrypoint (start / relay / both)
+│   │   └── commands/
+│   │       ├── start.ts          # Proxy daemon (optionally with mounted relay)
+│   │       └── relay.ts          # Standalone TLS relay command
 │   └── worker/
 │       ├── index.ts              # The Cloudflare Workers fetch entrypoint
 │       ├── admin-update.ts       # Cloudflare Worker self-updater handlers
 │       ├── cf-api.ts             # Cloudflare Client API for token verification and script deployment
+│       ├── relay.ts              # Worker relay client (round-robin, cooldown, failover)
 │       ├── session.ts            # 30-day HMAC-SHA256 stateless session engine
-│       ├── models.ts             # Enriched Worker /v1/models route with capabilities & context windows
-│       └── unlimited.ts          # Worker self-healing guard, hop & doctor handlers
+│       ├── models.ts             # Enriched Worker /v1/models route
+│       └── unlimited.ts          # Worker forwarding guard, hop & doctor handlers
+├── api/
+│   └── index.js                  # Bundled Vercel function (Proxy + Relay)
+├── deploy/
+│   ├── linux/                    # systemd units and install.sh
+│   └── windows/                  # PowerShell Scheduled Task installer
 ├── worker/
-│   └── worker.js                 # Standalone Cloudflare Worker bundle (680.8 KB)
+│   └── worker.js                 # Standalone Cloudflare Worker bundle
 ├── dist/
-│   └── cli.js                    # Standalone Node.js CLI executable bundle (777.5 KB)
-├── tests/                        # 266 automated unit & integration tests across 78 test suites
+│   └── cli.js                    # Standalone Node.js CLI executable bundle
+├── tests/                        # Automated unit & integration tests
 ├── scripts/
 │   ├── build.ts                  # The esbuild build pipeline
 │   ├── build-release.ts          # The cross-platform archive builder
@@ -692,6 +716,8 @@ OpenCode2API-Proxy/
 │   └── workflows/
 │       ├── test.yml              # The CI workflow with skip flags
 │       └── release.yml           # The manual multi-OS draft release workflow
+├── render.yaml                   # Render combined Proxy + Relay Blueprint
+├── vercel.json                   # Vercel catch-all rewrite and function config
 ├── config.example.json
 └── package.json
 ```
@@ -770,35 +796,17 @@ Put several keys in `zen_keys` or `go_keys` and the router distributes the reque
 5. **Tier fallback**: When the first tier is exhausted, the next tier in the prefer order takes over.
 6. **Anonymous first**: A free model starts on the anonymous lane when `anonymous` is enabled, and falls back to the authenticated tiers when the anonymous lane rejects it.
 
-### Unlimited Lane & Self-Healing Architecture
+### Free Tier, Relay & Self-Healing
 
-OpenCode enforces strict rate limits and per-egress-IP daily quotas on free-tier inference (`[429]: Free usage limit reached`). OpenCode2API keeps a single OpenCode provider chain and minimizes quota walls by rotating the egress `/64` prefix so each hop can claim a separate daily counter:
+OpenCode's free tier applies per-egress-IP quotas and fingerprints the TLS ClientHello cipher list, so free-lane calls need both quota awareness and the official CLI cipher order.
 
-```text
-Incoming Client Request
-       │
-       ▼
- ┌──────────────┐
- │ Quota Check  │
- └──────┬───────┘
-        │
-        ▼
- ┌────────────────────────────────┐
- │ OpenCode v2.2.5 Direct Lane    │
- ├────────────────────────────────┤
- │ • Live DoH Cloudflare AAAA     │
- │ • cf.resolveOverride routing   │
- │ • /64 block blacklist (200)    │
- │ • Clean device ID generation   │
- │ • Auto-hop (up to 12 attempts) │
- └────────────────────────────────┘
-```
-
-1. **OpenCode v2.2.5 Direct Lane (`zen-lane` & `zen-guard`)**:
-   - **Live DoH Edge Pool**: Resolves live `AAAA` records for `opencode.ai` via Cloudflare DNS-over-HTTPS (`1.1.1.1/dns-query`) and merges them with a wide pool of Cloudflare IPv6 edges spanning 7,000+ distinct `/64` prefixes (generated from Cloudflare's published ranges in `src/unlimited/lane.ts`). On Cloudflare Workers, subrequests are steered directly via `cf.resolveOverride`.
-   - **Self-Healing Auto-Hop**: When an upstream request hits a `429`, `403 FreeTierError`, or body containing `QuotaExceeded` / `Free usage limit reached`, the guard normalizes the edge to its `/64` prefix, blacklists it, generates a fresh device identity (`ses_`, `msg_`, 40-hex `project`, 32-hex `machineId`), and retries with a new edge (up to `12` hops transparently — one per `/64` prefix).
-   - **Oldest-Block Recycling**: Blacklists up to 200 `/64` blocks. If all edges are blacklisted, it recycles the oldest block to prevent starvation.
-2. **No Cross-Provider Failure**: The chain never switches the selected OpenCode model or provider; group aliases (`auto`, `sota`) resolve to OpenCode native free models.
+1. **TLS Transport**:
+   - The Node Proxy sends upstream HTTPS requests with the official OpenCode CLI cipher list (`src/proxy/node-https.ts`); Node's default `fetch` cipher list is rejected by the free-tier gate.
+   - Cloudflare Workers cannot customize their TLS cipher list, so the Worker forwards free-lane requests to one or more combined Render, Vercel, or VPS **TLS relays** (`/relay/opencode`). The relay keeps connections alive, enforces an allowlist and auth token, bounds concurrency with a queue, and streams SSE through untouched.
+2. **Self-Healing Guard**:
+   - On a quota wall, the guard normalizes the edge to its `/64` prefix, blacklists it, generates a fresh device/session identity, and retries with a new edge up to a bounded number of hops.
+   - Multiple relay endpoints are rotated round-robin with per-relay cooldown/failover, and relay mode is capped to one candidate pass to avoid quota burnout or retry amplification.
+   - The chain never switches the selected OpenCode model or provider.
 3. **Diagnostic & Hop Endpoints**:
    - `GET /v1/unlimited/doctor` — Inspects outbound IPv6 `/64` egress, active edge and session identity, hop count, and blacklist telemetry.
    - `POST /v1/unlimited/hop` — Manually rotates to a fresh `/64` edge and identity immediately.
@@ -815,7 +823,7 @@ curl -X POST http://127.0.0.1:8080/v1/unlimited/hop \
 
 ### Environment Variables
 
-Both the local daemon and Cloudflare Worker support environment variables. The local daemon automatically loads `.env` from the current working directory:
+Environment variables are supported by the local daemon, Docker, Vercel, Render, and VPS services; the local daemon and deployment launchers also load `.env` from the working directory. Cloud and VPS deployments can run from environment variables alone without `config.json`.
 
 | Variable | Target | Default | Description |
 |---|---|---|---|
@@ -835,6 +843,15 @@ Both the local daemon and Cloudflare Worker support environment variables. The l
 | `UPSTREAM_ZEN` | Both | `https://opencode.ai/zen` | Zen upstream base URL |
 | `UPSTREAM_GO` | Both | `https://opencode.ai/zen/go` | Go upstream base URL |
 | `UPSTREAM_ANONYMOUS` | Both | `https://opencode.ai/inference` | Anonymous free upstream base URL |
+| `PORT` / `HOST` / `LISTEN` | Proxy, Relay | `127.0.0.1:8080` (Relay `8090`) | PaaS listen overrides (`PORT` binds `0.0.0.0` by default) |
+| `ANONYMOUS` | Proxy, Both | `false` | Enable the anonymous free lane |
+| `ENABLE_RELAY` | Proxy, Both | `false` | Mount the TLS relay at `/relay/*` on the start command port |
+| `RELAY_AUTH_TOKEN` / `RELAY_TOKEN` | Relay, Both | *(None)* | Shared token required as `x-relay-token` |
+| `RELAY_HOST` / `RELAY_PORT` | Relay | `127.0.0.1:8090` (or `PORT`) | Standalone relay listen address |
+| `RELAY_ALLOWED_HOSTS` | Relay | `opencode.ai` | Comma-separated allowlist for relay targets |
+| `RELAY_MAX_CONCURRENCY` / `RELAY_MAX_QUEUE` / `RELAY_MAX_SOCKETS` | Relay | `64` / `512` / concurrency | Relay upstream concurrency, queue bound, and connection pool |
+| `RELAY_TIMEOUT_MS` / `RELAY_QUEUE_TIMEOUT_MS` | Relay | `300000` / `30000` | Relay upstream timeout and queue wait timeout |
+| `UPSTREAM_RELAY` / `UPSTREAM_RELAY_TOKEN` | Worker | *(None)* | Comma-separated relay base URL(s) and shared token for free-lane requests |
 
 ## Development & Testing
 
@@ -873,7 +890,7 @@ npm run build
 Every commit and pull request runs automated verification through the [Test & Verify](.github/workflows/test.yml) GitHub Actions workflow (Node.js 26 LTS and TypeScript 7):
 
 - **Typecheck**: `npm run typecheck`
-- **Unit & Integration Tests**: `npm test` (266 automated tests across 78 suites)
+- **Unit & Integration Tests**: `npm test`
 - **Bundle Verification**: `npm run build`, plus a check that the Worker bundle carries no Node built-in.
 
 #### Skipping Automated Tests
@@ -893,7 +910,7 @@ The [Release workflow](.github/workflows/release.yml) builds multi-arch platform
 
 1. **Manual Trigger (`workflow_dispatch`)**:
    - Go to **Actions** -> **Release** -> **Run workflow**.
-   - **Tag**: Release tag (defaults to `v` + `version` from `package.json`, e.g. `v1.2.0`).
+   - **Tag**: Release tag (defaults to `v` + `version` from `package.json`).
    - **Draft**: Create as Draft release (defaults to `true`). Uncheck when ready to publish publicly.
    - **Overwrite**: If a release or tag with this name already exists, delete and recreate it (defaults to `true`).
    - **Custom Release Notes**: Optional markdown text to use as release notes. Leave empty to use GitHub's auto-generated release notes.
