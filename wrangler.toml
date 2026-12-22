@@ -14,6 +14,8 @@ WEBUI_ENABLED = "true"
 UPSTREAM_ZEN = "https://opencode.ai/zen"
 UPSTREAM_GO = "https://opencode.ai/zen/go"
 UPSTREAM_ANONYMOUS = "https://opencode.ai/inference"
+# Free-lane TLS relay (comma-separated Node relay URLs; token via secret):
+# UPSTREAM_RELAY = "https://relay1.example.com,https://relay2.example.com"
 
 [[kv_namespaces]]
 binding = "STATE_KV"

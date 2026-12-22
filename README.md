@@ -293,8 +293,25 @@ In your Worker, go to **Settings** -> **Variables and Secrets** and configure as
 | `UPSTREAM_ZEN` | Text | `https://opencode.ai/zen` | Zen upstream base URL |
 | `UPSTREAM_GO` | Text | `https://opencode.ai/zen/go` | Go upstream base URL |
 | `UPSTREAM_ANONYMOUS` | Text | `https://opencode.ai/inference` | Anonymous free upstream base URL |
+| `UPSTREAM_RELAY` | Text | *(None)* | Comma-separated Node relay base URL(s) for free-lane requests (see below) |
+| `UPSTREAM_RELAY_TOKEN` | Secret | *(None)* | Shared token sent to the relay as `x-relay-token` |
 
 Click **Save and deploy**.
+
+#### Free Models from a Worker (TLS Relay)
+
+OpenCode's free-tier gate fingerprints the TLS ClientHello cipher list, and Cloudflare Workers `fetch()` cannot customize it. Forward free-lane calls through the bundled Node relay, which uses the official OpenCode CLI cipher order:
+
+```bash
+# On any Node.js host reachable by the Worker (use a tunnel or public VPS)
+opencode2api-proxy relay --host 0.0.0.0 --port 8090 --token <relay-secret>
+# From a repo checkout:
+npm run relay -- --host 0.0.0.0 --port 8090 --token <relay-secret>
+```
+
+Then set `UPSTREAM_RELAY` (for example `https://relay1.example.com,https://relay2.example.com`) and `UPSTREAM_RELAY_TOKEN` on the Worker. Relay tuning environment variables: `RELAY_HOST`, `RELAY_PORT` (default `8090`), `RELAY_AUTH_TOKEN` / `RELAY_TOKEN`, `RELAY_ALLOWED_HOSTS` (default `opencode.ai`), `RELAY_MAX_CONCURRENCY` (default `64`), `RELAY_MAX_QUEUE` (default `512`), `RELAY_MAX_SOCKETS` (default equal to concurrency), `RELAY_TIMEOUT_MS` (default `300000`), `RELAY_QUEUE_TIMEOUT_MS` (default `30000`).
+
+The relay keeps upstream TLS connections alive, bounds in-flight concurrency with a bounded queue (`503` + `Retry-After` when full), streams SSE through untouched, and only forwards to allowlisted `https://` hosts. Multiple relay URLs get their own egress IP buckets: the Worker round-robins across healthy relays, cools a relay returning `429`/`5xx` for its `Retry-After`, fails over to the next relay, and limits relay mode to one candidate pass so a quota wall cannot cascade into twelve retries. `GET /healthz` on the relay reports `active` and `queued` counts.
 
 #### Worker Control Panel
 

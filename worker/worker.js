@@ -15129,6 +15129,155 @@ function prepareCandidateRequest(candidate, protocol, payload, ids, _clientWants
   };
 }
 
+// src/worker/relay.ts
+function parseRelayEndpoints(raw) {
+  if (raw === void 0 || raw.trim() === "") {
+    return [];
+  }
+  const endpoints = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const part of raw.split(/[,\n]/)) {
+    const trimmed = part.trim();
+    if (trimmed === "") {
+      continue;
+    }
+    let url;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      continue;
+    }
+    if (url.pathname === "" || url.pathname === "/") {
+      url.pathname = "/relay/opencode";
+    }
+    const normalized = url.toString().replace(/\/+$/, "");
+    if (seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    endpoints.push(normalized);
+  }
+  return endpoints;
+}
+var MAX_RELAY_TEXT_PEEK = 8192;
+var relayBreaker = new CandidateCircuitBreaker();
+var relayCursor = 0;
+function isRelayFailoverStatus(status) {
+  return status === 429 || status >= 500;
+}
+async function peekErrorText(response) {
+  try {
+    const text = await response.clone().text();
+    return text.slice(0, MAX_RELAY_TEXT_PEEK);
+  } catch {
+    return "";
+  }
+}
+function createRelayFetch(endpoints, token = "") {
+  const relayEndpoints = endpoints.filter((endpoint) => endpoint !== "");
+  return (async (input, init) => {
+    if (relayEndpoints.length === 0) {
+      throw new Error("no relay endpoints configured");
+    }
+    const targetURL = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const sourceRequest = input instanceof Request ? input : void 0;
+    const sourceHeaders = new Headers(init?.headers ?? sourceRequest?.headers);
+    let body;
+    if (typeof init?.body === "string") {
+      body = init.body;
+    } else if (init?.body !== void 0 && init?.body !== null) {
+      body = String(init.body);
+    } else if (sourceRequest !== void 0) {
+      body = await sourceRequest.text();
+    }
+    const now = Date.now();
+    const ready = relayEndpoints.filter(
+      (endpoint) => !relayBreaker.isCooling(endpoint, now)
+    );
+    if (ready.length === 0) {
+      const earliest = relayBreaker.earliestCooldownMs(
+        relayEndpoints,
+        (endpoint) => endpoint,
+        now
+      );
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((earliest > 0 ? earliest : DEFAULT_COOLDOWN_MS) / 1e3)
+      );
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Upstream relay rate limit cooldown active. Retry later.",
+            type: "rate_limit_error",
+            param: null,
+            code: "rate_limit_exceeded"
+          }
+        }),
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            "Retry-After": String(retryAfterSec)
+          }
+        }
+      );
+    }
+    const start = relayCursor % ready.length;
+    relayCursor += 1;
+    let lastResponse;
+    let lastError;
+    for (let i = 0; i < ready.length; i += 1) {
+      const endpoint = ready[(start + i) % ready.length];
+      const relayHeaders = new Headers();
+      sourceHeaders.forEach((value, name) => {
+        const lower = name.toLowerCase();
+        if (lower === "host" || lower === "content-length" || lower === "connection" || lower === "transfer-encoding" || lower === "accept-encoding" || lower.startsWith("x-relay-")) {
+          return;
+        }
+        relayHeaders.set(name, value);
+      });
+      relayHeaders.set("x-relay-url", targetURL);
+      if (token !== "") {
+        relayHeaders.set("x-relay-token", token);
+      }
+      try {
+        const relayInit = {
+          method: "POST",
+          headers: relayHeaders,
+          ...body !== void 0 ? { body } : {},
+          ...init?.signal !== void 0 && init?.signal !== null ? { signal: init.signal } : {}
+        };
+        const response = await fetch(endpoint, relayInit);
+        if (isRelayFailoverStatus(response.status)) {
+          const errorText = await peekErrorText(response);
+          const failedAt = Date.now();
+          relayBreaker.recordFailure(
+            endpoint,
+            response.status,
+            response.headers,
+            errorText,
+            failedAt
+          );
+          lastResponse = response;
+          continue;
+        }
+        relayBreaker.recordSuccess(endpoint, response.headers, Date.now());
+        return response;
+      } catch (error) {
+        lastError = error;
+        relayBreaker.recordFailure(endpoint, 0, void 0, "", Date.now());
+      }
+    }
+    if (lastResponse !== void 0) {
+      return lastResponse;
+    }
+    throw lastError instanceof Error ? lastError : new Error("all relay endpoints failed");
+  });
+}
+
 // src/worker/unlimited.ts
 var workerGuardInstance;
 var workerBreaker = new CandidateCircuitBreaker();
@@ -15162,7 +15311,7 @@ async function handleWorkerHop(fetchImpl = fetch) {
     blacklisted_count: snap.blacklist.length
   };
 }
-async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, corsHeaders, fetchImpl = fetch, options) {
+async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, corsHeaders, fetchImpl, options) {
   const guard = getWorkerGuard();
   const nowFn = options?.nowFn ?? Date.now;
   const sleepFn = options?.sleepFn ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -15170,6 +15319,9 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
   const clientWantsStream = boolAt(payload, "stream") === true;
   const requireMultimodal = hasMultimodalContent(payload);
   const rawCandidates = collectCandidates(env, requestedModel, requireMultimodal);
+  const relayEndpoints = parseRelayEndpoints(env.UPSTREAM_RELAY);
+  const relayMode = fetchImpl === void 0 && relayEndpoints.length > 0;
+  const effectiveFetch = fetchImpl ?? (relayMode ? createRelayFetch(relayEndpoints, env.UPSTREAM_RELAY_TOKEN ?? "") : fetch);
   const initialNow = nowFn();
   let ready = rawCandidates.filter((c) => !workerBreaker.isCooling(candidateId(c), initialNow));
   if (ready.length === 0) {
@@ -15212,7 +15364,7 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     }
   }
   const attemptList = ready.slice(0, MAX_HOP_TRIES);
-  const maxHops = attemptList.length > 0 ? MAX_HOP_TRIES - 1 : 0;
+  const maxHops = attemptList.length > 0 ? relayMode ? attemptList.length - 1 : MAX_HOP_TRIES - 1 : 0;
   const failedCandidates = /* @__PURE__ */ new Set();
   let nonQuotaRotations = 0;
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
@@ -15248,7 +15400,7 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
       { method: "POST", headers: request.headers, body: request.body },
       lane.edge
     );
-    const response2 = await fetchImpl(request.url, init);
+    const response2 = await effectiveFetch(request.url, init);
     if (response2.status >= 200 && response2.status < 300) {
       workerBreaker.recordSuccess(cid, response2.headers, nowFn());
       const normalized = await normalizeUnlimitedResponse(

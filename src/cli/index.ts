@@ -1,4 +1,5 @@
 import { runStartCommand, type StartOptions } from "./commands/start.js";
+import { runRelayCommand, type RelayCommandOptions } from "./commands/relay.js";
 import { APP_VERSION } from "../config/version.js";
 
 const VERSION = APP_VERSION;
@@ -13,13 +14,15 @@ Usage:
 
 Commands:
   start               Start the local API daemon and control WebUI (default)
+  relay               Start the standalone TLS relay for Cloudflare Workers
   version             Display version information
 
 Options:
-  -p, --port <number>     Override the API server port
-  -h, --host <host>       Override the API server host
+  -p, --port <number>     Override the API server / relay port
+  -h, --host <host>       Override the API server / relay host
   -k, --key <string>      Set the Bearer API key clients authenticate with
   -c, --config <path>     Path to the config file (default: ./config.json)
+      --token <string>    Relay auth token (relay command; default RELAY_AUTH_TOKEN)
       --no-webui          Disable the control WebUI
   -v, --version           Display version information
       --help              Display this help message
@@ -27,11 +30,13 @@ Options:
 Examples:
   opencode2api-proxy start --port 8080 --key sk-my-secret-key
   opencode2api-proxy start --config ./config.json
+  opencode2api-proxy relay --port 8090 --token relay-secret
 `);
 }
 
 // CliOptions are the options the command line accepts.
 export interface CliOptions extends StartOptions {
+  token?: string;
   version?: boolean;
   help?: boolean;
 }
@@ -45,7 +50,7 @@ export function parseArgs(args: string[]): {
   let command = "start";
   const options: CliOptions = {};
   const extraArgs: string[] = [];
-  const knownCommands = new Set(["start", "version"]);
+  const knownCommands = new Set(["start", "relay", "version"]);
   let index = 0;
   if (args[0] !== undefined && knownCommands.has(args[0])) {
     command = args[0];
@@ -79,6 +84,12 @@ export function parseArgs(args: string[]): {
       index += 1;
     } else if (arg === "--no-webui") {
       options.webui = false;
+    } else if (arg === "--token") {
+      const token = args[index + 1];
+      if (token !== undefined) {
+        options.token = token;
+      }
+      index += 1;
     } else if (arg === "-v" || arg === "--version") {
       options.version = true;
     } else if (arg === "--help") {
@@ -99,6 +110,16 @@ async function main(): Promise<void> {
   }
   if (options.help === true) {
     printHelp();
+    return;
+  }
+  if (command === "relay") {
+    const token = options.token ?? options.key;
+    const relayOptions: RelayCommandOptions = {
+      ...(options.host !== undefined ? { host: options.host } : {}),
+      ...(options.port !== undefined ? { port: options.port } : {}),
+      ...(token !== undefined ? { token } : {}),
+    };
+    await runRelayCommand(relayOptions);
     return;
   }
   await runStartCommand(options);

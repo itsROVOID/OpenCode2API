@@ -70,6 +70,8 @@ export interface WorkerEnv {
   UPSTREAM_ZEN?: string;
   UPSTREAM_GO?: string;
   UPSTREAM_ANONYMOUS?: string;
+  UPSTREAM_RELAY?: string;
+  UPSTREAM_RELAY_TOKEN?: string;
   UPSTREAM_KILO?: string;
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;

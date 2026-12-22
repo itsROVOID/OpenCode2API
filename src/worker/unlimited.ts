@@ -26,8 +26,12 @@ import {
   collectCandidates,
   prepareCandidateRequest,
 } from "./unlimited-candidates.js";
+import { createRelayFetch, parseRelayEndpoints } from "./relay.js";
 
-export type WorkerUnlimitedEnv = WorkerCandidateEnv;
+export interface WorkerUnlimitedEnv extends WorkerCandidateEnv {
+  UPSTREAM_RELAY?: string;
+  UPSTREAM_RELAY_TOKEN?: string;
+}
 export type { UpstreamCandidate };
 export { collectCandidates };
 
@@ -103,7 +107,7 @@ export async function forwardWithUnlimitedGuard(
   payload: Record<string, unknown>,
   initialIDs: RequestIDs,
   corsHeaders: Record<string, string>,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   options?: ForwardUnlimitedOptions,
 ): Promise<Response> {
   const guard = getWorkerGuard();
@@ -116,6 +120,13 @@ export async function forwardWithUnlimitedGuard(
   const clientWantsStream = boolAt(payload, "stream") === true;
   const requireMultimodal = hasMultimodalContent(payload);
   const rawCandidates = collectCandidates(env, requestedModel, requireMultimodal);
+  const relayEndpoints = parseRelayEndpoints(env.UPSTREAM_RELAY);
+  const relayMode = fetchImpl === undefined && relayEndpoints.length > 0;
+  const effectiveFetch =
+    fetchImpl ??
+    (relayMode
+      ? createRelayFetch(relayEndpoints, env.UPSTREAM_RELAY_TOKEN ?? "")
+      : fetch);
 
   const initialNow = nowFn();
   let ready = rawCandidates.filter((c) => !workerBreaker.isCooling(candidateId(c), initialNow));
@@ -160,7 +171,15 @@ export async function forwardWithUnlimitedGuard(
   }
 
   const attemptList = ready.slice(0, MAX_HOP_TRIES);
-  const maxHops = attemptList.length > 0 ? MAX_HOP_TRIES - 1 : 0;
+  // Through a relay, all attempts share the relay egress IP, so rotating edge
+  // prefixes cannot refresh quota. Try each candidate lane once; the relay
+  // client itself rotates across configured relay endpoints.
+  const maxHops =
+    attemptList.length > 0
+      ? relayMode
+        ? attemptList.length - 1
+        : MAX_HOP_TRIES - 1
+      : 0;
   const failedCandidates = new Set<string>();
   let nonQuotaRotations = 0;
 
@@ -202,7 +221,7 @@ export async function forwardWithUnlimitedGuard(
       lane.edge,
     );
 
-    const response = await fetchImpl(request.url, init);
+    const response = await effectiveFetch(request.url, init);
     if (response.status >= 200 && response.status < 300) {
       workerBreaker.recordSuccess(cid, response.headers, nowFn());
       const normalized = await normalizeUnlimitedResponse(
