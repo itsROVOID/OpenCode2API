@@ -153,12 +153,17 @@ export async function runAnonymousLane(params: {
   }
 
   const attemptList = ready.slice(0, MAX_HOP_TRIES);
-  const maxHops = Math.max(0, attemptList.length - 1);
+  const maxHops = attemptList.length > 0 ? MAX_HOP_TRIES - 1 : 0;
   let attempts = 0;
+  let nonQuotaRotations = 0;
+  const failedCandidates = new Set<string>();
 
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
-    const candidate = attemptList[hopAttempt - 1];
+    const candidate =
+      attemptList.length > 0
+        ? attemptList[(hopAttempt - 1) % attemptList.length]
+        : undefined;
     if (candidate === undefined) {
       return {
         status: 502,
@@ -208,14 +213,23 @@ export async function runAnonymousLane(params: {
       status === 404 ||
       status >= 500 ||
       status === 0;
-    const shouldRotate = shouldCooldown || status === 400;
-    if (shouldCooldown) {
+    if (shouldCooldown && !failedCandidates.has(candidate.id)) {
+      failedCandidates.add(candidate.id);
       params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
     }
+    // Only a quota wall warrants the full fresh-/64 hop budget and blacklists
+    // the current edge. Non-quota retryable errors (e.g. 400 context length)
+    // may rotate through each candidate once without burning pool prefixes.
+    let rotateNonQuota = false;
+    if (!quotaHit && (shouldCooldown || status === 400)) {
+      nonQuotaRotations += 1;
+      rotateNonQuota = nonQuotaRotations < Math.max(1, attemptList.length);
+    }
+    const hop = quotaHit || rotateNonQuota;
     return {
-      status: shouldRotate ? 429 : status,
-      bodyPreview: shouldRotate ? errorBody || "QuotaExceeded" : errorBody,
-      burnEdge: true,
+      status: hop ? 429 : status,
+      bodyPreview: hop ? (quotaHit ? errorBody || "QuotaExceeded" : errorBody) : errorBody,
+      burnEdge: quotaHit,
       value: updatedResult,
     };
   }, maxHops);

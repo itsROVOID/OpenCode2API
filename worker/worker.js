@@ -10129,7 +10129,7 @@ function isQuotaWall(status, bodyText) {
     return true;
   }
   const lower = bodyText.toLowerCase();
-  if (lower.includes("quotaexceeded") || lower.includes("free usage limit reached") || lower.includes("freeusagelimiterror") || lower.includes("gousagelimiterror") || lower.includes("freetiererror") || lower.includes("rate_limit_exceeded") || lower.includes("rate_limit_error") || lower.includes("rate limit exceeded") || lower.includes("creditlimitexceeded") || lower.includes("account budget exceeded")) {
+  if (lower.includes("quotaexceeded") || lower.includes("free usage limit reached") || lower.includes("freeusagelimiterror") || lower.includes("gousagelimiterror") || lower.includes("freetiererror") || lower.includes("rate_limit_exceeded") || lower.includes("rate_limit_error") || lower.includes("rate limit exceeded") || lower.includes("creditlimitexceeded") || lower.includes("account budget exceeded") || /you['’]ve used today['’]s free messages/.test(lower)) {
     return true;
   }
   return false;
@@ -12861,40 +12861,84 @@ function loadKnownTools() {
 function knownOpencodeTool(name) {
   return KNOWN_TOOLS.get(name);
 }
-function injectEnvBlock(payload, protocol) {
-  if (protocol !== "chat" && protocol !== "responses") return false;
+var withEnvPrefix = (existing) => existing === "" ? ENV_BLOCK : `${ENV_BLOCK}
+
+${existing}`;
+function injectChatEnvBlock(payload) {
   const messages = Array.isArray(payload["messages"]) ? payload["messages"] : [];
-  let firstSystemMessage;
-  let systemIndex = -1;
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
-    if (isPlainObject(message)) {
-      const role = String(message["role"] ?? "");
-      if (role.toLowerCase() === "system") {
-        firstSystemMessage = message;
-        systemIndex = i;
-        break;
+    if (isPlainObject(message) && String(message["role"] ?? "").toLowerCase() === "system") {
+      const next = [...messages];
+      const content = message["content"];
+      if (typeof content === "string") {
+        next[i] = { ...message, content: withEnvPrefix(content) };
+      } else if (Array.isArray(content)) {
+        next[i] = {
+          ...message,
+          content: [{ type: "text", text: ENV_BLOCK }, ...content]
+        };
+      } else {
+        next[i] = { ...message, content: ENV_BLOCK };
       }
+      payload["messages"] = next;
+      return true;
     }
   }
-  let nextMessages;
-  if (firstSystemMessage) {
-    const existingContent = String(firstSystemMessage["content"] ?? "");
-    nextMessages = [...messages];
-    nextMessages[systemIndex] = { ...firstSystemMessage, content: `${ENV_BLOCK}
-
-${existingContent}` };
-  } else if (protocol === "chat") {
-    nextMessages = [
-      { role: "system", content: ENV_BLOCK },
-      ...messages
-    ];
-  } else {
-    nextMessages = [...messages];
-    nextMessages.push({ role: "system", content: ENV_BLOCK });
-  }
-  payload["messages"] = nextMessages;
+  payload["messages"] = [{ role: "system", content: ENV_BLOCK }, ...messages];
   return true;
+}
+function injectAnthropicEnvBlock(payload) {
+  const system = payload["system"];
+  if (typeof system === "string") {
+    payload["system"] = withEnvPrefix(system);
+    return true;
+  }
+  if (Array.isArray(system)) {
+    const blocks = [...system];
+    const first = blocks[0];
+    if (isPlainObject(first) && first["type"] === "text" && typeof first["text"] === "string") {
+      blocks[0] = { ...first, text: withEnvPrefix(first["text"]) };
+    } else {
+      blocks.unshift({ type: "text", text: ENV_BLOCK });
+    }
+    payload["system"] = blocks;
+    return true;
+  }
+  payload["system"] = ENV_BLOCK;
+  return true;
+}
+function injectResponsesEnvBlock(payload) {
+  const instructions = payload["instructions"];
+  if (typeof instructions === "string") {
+    payload["instructions"] = withEnvPrefix(instructions);
+    return true;
+  }
+  if (Array.isArray(instructions)) {
+    const blocks = [...instructions];
+    const first = blocks[0];
+    if (isPlainObject(first) && first["type"] === "text" && typeof first["text"] === "string") {
+      blocks[0] = { ...first, text: withEnvPrefix(first["text"]) };
+    } else {
+      blocks.unshift({ type: "text", text: ENV_BLOCK });
+    }
+    payload["instructions"] = blocks;
+    return true;
+  }
+  payload["instructions"] = ENV_BLOCK;
+  return true;
+}
+function injectEnvBlock(payload, protocol) {
+  switch (protocol) {
+    case "chat":
+      return injectChatEnvBlock(payload);
+    case "anthropic":
+      return injectAnthropicEnvBlock(payload);
+    case "responses":
+      return injectResponsesEnvBlock(payload);
+    default:
+      return false;
+  }
 }
 function toolName(protocol, item) {
   if (protocol === "chat") {
@@ -15168,10 +15212,12 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     }
   }
   const attemptList = ready.slice(0, MAX_HOP_TRIES);
-  const maxHops = Math.max(0, attemptList.length - 1);
+  const maxHops = attemptList.length > 0 ? MAX_HOP_TRIES - 1 : 0;
+  const failedCandidates = /* @__PURE__ */ new Set();
+  let nonQuotaRotations = 0;
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
     const activeIDs = attempt === 1 ? initialIDs : lane.ids;
-    const candidate = attemptList[attempt - 1];
+    const candidate = attemptList.length > 0 ? attemptList[(attempt - 1) % attemptList.length] : void 0;
     if (candidate === void 0) {
       const empty = new Response(
         JSON.stringify({
@@ -15223,18 +15269,25 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     const isAnon = candidate.key === "public" || candidate.key === "public-token";
     const quotaHit = isQuotaWall(response2.status, errorText);
     const shouldCooldown = quotaHit || response2.status >= 500 || response2.status === 404 && candidate.modelOverride !== void 0 || isAnon && (response2.status === 401 || response2.status === 403);
-    const shouldRotate = shouldCooldown || response2.status === 404 || isAnon && response2.status === 400;
-    if (shouldCooldown) {
+    if (shouldCooldown && !failedCandidates.has(cid)) {
+      failedCandidates.add(cid);
       workerBreaker.recordFailure(cid, response2.status, response2.headers, errorText, nowFn());
     }
     const rebuilt = new Response(errorText, {
       status: response2.status,
       headers: response2.headers
     });
+    const rotateNonQuotaCandidate = !quotaHit && (shouldCooldown || response2.status === 404 || isAnon && response2.status === 400);
+    let rotateNonQuota = false;
+    if (rotateNonQuotaCandidate) {
+      nonQuotaRotations += 1;
+      rotateNonQuota = nonQuotaRotations < Math.max(1, attemptList.length);
+    }
+    const hop = quotaHit || rotateNonQuota;
     return {
-      status: shouldRotate ? 429 : response2.status,
-      bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
-      burnEdge: true,
+      status: hop ? 429 : response2.status,
+      bodyPreview: hop ? quotaHit ? errorText || "QuotaExceeded" : errorText : errorText,
+      burnEdge: quotaHit,
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge }
     };
   }, maxHops);

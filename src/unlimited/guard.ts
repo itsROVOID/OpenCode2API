@@ -49,7 +49,8 @@ export function isQuotaWall(status: number, bodyText: string): boolean {
     lower.includes("rate_limit_error") ||
     lower.includes("rate limit exceeded") ||
     lower.includes("creditlimitexceeded") ||
-    lower.includes("account budget exceeded")
+    lower.includes("account budget exceeded") ||
+    /you['’]ve used today['’]s free messages/.test(lower)
   ) {
     return true;
   }

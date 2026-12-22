@@ -160,11 +160,16 @@ export async function forwardWithUnlimitedGuard(
   }
 
   const attemptList = ready.slice(0, MAX_HOP_TRIES);
-  const maxHops = Math.max(0, attemptList.length - 1);
+  const maxHops = attemptList.length > 0 ? MAX_HOP_TRIES - 1 : 0;
+  const failedCandidates = new Set<string>();
+  let nonQuotaRotations = 0;
 
   const guarded = await guard.executeWithGuard(async (lane, attempt) => {
     const activeIDs = attempt === 1 ? initialIDs : lane.ids;
-    const candidate = attemptList[attempt - 1];
+    const candidate =
+      attemptList.length > 0
+        ? attemptList[(attempt - 1) % attemptList.length]
+        : undefined;
     if (candidate === undefined) {
       const empty = new Response(
         JSON.stringify({
@@ -224,21 +229,32 @@ export async function forwardWithUnlimitedGuard(
       response.status >= 500 ||
       (response.status === 404 && candidate.modelOverride !== undefined) ||
       (isAnon && (response.status === 401 || response.status === 403));
-    const shouldRotate =
-      shouldCooldown ||
-      response.status === 404 ||
-      (isAnon && response.status === 400);
-    if (shouldCooldown) {
+    if (shouldCooldown && !failedCandidates.has(cid)) {
+      failedCandidates.add(cid);
       workerBreaker.recordFailure(cid, response.status, response.headers, errorText, nowFn());
     }
     const rebuilt = new Response(errorText, {
       status: response.status,
       headers: response.headers,
     });
+    // Only a quota wall warrants the full fresh-/64 hop budget and blacklists
+    // the current edge. Non-quota retryable errors (e.g. 400 context length)
+    // may rotate through each candidate once without burning pool prefixes.
+    const rotateNonQuotaCandidate =
+      !quotaHit &&
+      (shouldCooldown ||
+        response.status === 404 ||
+        (isAnon && response.status === 400));
+    let rotateNonQuota = false;
+    if (rotateNonQuotaCandidate) {
+      nonQuotaRotations += 1;
+      rotateNonQuota = nonQuotaRotations < Math.max(1, attemptList.length);
+    }
+    const hop = quotaHit || rotateNonQuota;
     return {
-      status: shouldRotate ? 429 : response.status,
-      bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
-      burnEdge: true,
+      status: hop ? 429 : response.status,
+      bodyPreview: hop ? (quotaHit ? errorText || "QuotaExceeded" : errorText) : errorText,
+      burnEdge: quotaHit,
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge },
     };
   }, maxHops);

@@ -49,51 +49,112 @@ export function knownOpencodeTool(name: string): ToolDefinition | undefined {
   return KNOWN_TOOLS.get(name);
 }
 
-// injectEnvBlock guarantees the OpenCode v2 free-tier system-prompt gate.
-// Finds the first role:"system" message and prepends ENV_BLOCK to its content;
-// if no system message exists, adds one at the top of the messages array.
+const withEnvPrefix = (existing: string): string =>
+  existing === "" ? ENV_BLOCK : `${ENV_BLOCK}\n\n${existing}`;
+
+// injectChatEnvBlock prepends ENV_BLOCK to the first system message, or
+// inserts one at the top when the payload has none.
+function injectChatEnvBlock(payload: Record<string, unknown>): boolean {
+  const messages = Array.isArray(payload["messages"]) ? payload["messages"] : [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (
+      isPlainObject(message) &&
+      String(message["role"] ?? "").toLowerCase() === "system"
+    ) {
+      const next = [...messages];
+      const content = message["content"];
+      if (typeof content === "string") {
+        next[i] = { ...message, content: withEnvPrefix(content) };
+      } else if (Array.isArray(content)) {
+        next[i] = {
+          ...message,
+          content: [{ type: "text", text: ENV_BLOCK }, ...content],
+        };
+      } else {
+        next[i] = { ...message, content: ENV_BLOCK };
+      }
+      payload["messages"] = next;
+      return true;
+    }
+  }
+  payload["messages"] = [{ role: "system", content: ENV_BLOCK }, ...messages];
+  return true;
+}
+
+// injectAnthropicEnvBlock prepends ENV_BLOCK to the top-level system prompt
+// (a string or an array of text blocks), which is where Anthropic Messages
+// carries instructions.
+function injectAnthropicEnvBlock(payload: Record<string, unknown>): boolean {
+  const system = payload["system"];
+  if (typeof system === "string") {
+    payload["system"] = withEnvPrefix(system);
+    return true;
+  }
+  if (Array.isArray(system)) {
+    const blocks = [...system];
+    const first = blocks[0];
+    if (
+      isPlainObject(first) &&
+      first["type"] === "text" &&
+      typeof first["text"] === "string"
+    ) {
+      blocks[0] = { ...first, text: withEnvPrefix(first["text"]) };
+    } else {
+      blocks.unshift({ type: "text", text: ENV_BLOCK });
+    }
+    payload["system"] = blocks;
+    return true;
+  }
+  payload["system"] = ENV_BLOCK;
+  return true;
+}
+
+// injectResponsesEnvBlock prepends ENV_BLOCK to the Responses API's
+// `instructions` field. The Responses body has no top-level `messages` array,
+// so adding one would be ignored by the upstream gate.
+function injectResponsesEnvBlock(payload: Record<string, unknown>): boolean {
+  const instructions = payload["instructions"];
+  if (typeof instructions === "string") {
+    payload["instructions"] = withEnvPrefix(instructions);
+    return true;
+  }
+  if (Array.isArray(instructions)) {
+    const blocks = [...instructions];
+    const first = blocks[0];
+    if (
+      isPlainObject(first) &&
+      first["type"] === "text" &&
+      typeof first["text"] === "string"
+    ) {
+      blocks[0] = { ...first, text: withEnvPrefix(first["text"]) };
+    } else {
+      blocks.unshift({ type: "text", text: ENV_BLOCK });
+    }
+    payload["instructions"] = blocks;
+    return true;
+  }
+  payload["instructions"] = ENV_BLOCK;
+  return true;
+}
+
+// injectEnvBlock guarantees the OpenCode v2 free-tier system-prompt gate for
+// every protocol the proxy serves. Without the block upstream answers
+// 429 FreeUsageLimitError, identical to a quota wall.
 export function injectEnvBlock(
   payload: Record<string, unknown>,
   protocol: Protocol,
 ): boolean {
-  if (protocol !== "chat" && protocol !== "responses") return false;
-
-  const messages = Array.isArray(payload["messages"]) ? payload["messages"] : [];
-
-  let firstSystemMessage: Record<string, unknown> | undefined;
-  let systemIndex = -1;
-  for (let i = 0; i < messages.length; i++) {
-    const message = messages[i];
-    if (isPlainObject(message)) {
-      const role = String((message as Record<string, unknown>)["role"] ?? "");
-      if (role.toLowerCase() === "system") {
-        firstSystemMessage = message as Record<string, unknown>;
-        systemIndex = i;
-        break;
-      }
-    }
+  switch (protocol) {
+    case "chat":
+      return injectChatEnvBlock(payload);
+    case "anthropic":
+      return injectAnthropicEnvBlock(payload);
+    case "responses":
+      return injectResponsesEnvBlock(payload);
+    default:
+      return false;
   }
-
-  let nextMessages: unknown[] | undefined;
-
-  if (firstSystemMessage) {
-    const existingContent = String(firstSystemMessage["content"] ?? "");
-    nextMessages = [...messages];
-    nextMessages[systemIndex] = { ...firstSystemMessage, content: `${ENV_BLOCK}\n\n${existingContent}` };
-  } else if (protocol === "chat") {
-    // OpenAI chat completions: no system message → insert one at the top.
-    nextMessages = [
-      { role: "system", content: ENV_BLOCK },
-      ...messages,
-    ];
-  } else {
-    // Responses protocols: no system message → append one at the end.
-    nextMessages = [...messages];
-    nextMessages.push({ role: "system", content: ENV_BLOCK });
-  }
-
-  payload["messages"] = nextMessages;
-  return true;
 }
 
 export function toolName(protocol: Protocol, item: unknown): string {
@@ -423,7 +484,7 @@ export function prepareAnonymousBody(
   } else if (ensureV2Tools(payload, protocol)) {
   }
 
-  // Env injection mutates payload["messages"], so the shape has changed even when
-  // no other field was touched.
+  // Env injection always adds the <env> block to the protocol's system-prompt
+  // field, so the body is reshaped even when no other field was touched.
   return { body: JSON.stringify(payload), alias, shaped: true };
 }

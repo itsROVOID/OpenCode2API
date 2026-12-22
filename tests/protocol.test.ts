@@ -328,4 +328,81 @@ describe("free-lane env gate (RED regression)", () => {
       "<env> block must include a Working directory: line",
     );
   });
+
+  it("free-lane anthropic body gains an <env> block in its top-level system prompt", () => {
+    // Arrange: Anthropic Messages carries the system prompt in `system`, not
+    // in a role:"system" message. OpenCode's gate refuses it with 429
+    // FreeUsageLimitError when the block is missing.
+    const raw = JSON.stringify({
+      model: "deepseek-v4.1-flash-free",
+      max_tokens: 64,
+      messages: [{ role: "user", content: "hello" }],
+    });
+
+    // Act
+    const prepared = prepareAnonymousBody(raw, "anthropic");
+
+    // Assert
+    const parsed = JSON.parse(prepared.body) as Record<string, unknown>;
+    const system = parsed["system"];
+    const text =
+      typeof system === "string"
+        ? system
+        : Array.isArray(system)
+          ? system
+              .map((block) =>
+                block && typeof block === "object"
+                  ? String((block as Record<string, unknown>)["text"] ?? "")
+                  : "",
+              )
+              .join("\n")
+          : "";
+    assert.ok(text.includes("<env>"), "anthropic free-lane body must carry the <env> block");
+    assert.ok(text.includes("Working directory:"), "anthropic <env> block needs Working directory:");
+    assert.ok(text.includes("</env>"), "anthropic <env> block must be closed");
+  });
+
+  it("free-lane responses body injects <env> into instructions and does not add a stray messages field", () => {
+    // Arrange: Responses API uses `instructions` / `input`, never top-level
+    // `messages`. Writing `messages` is ignored by the gate and the request is
+    // refused with 429 FreeUsageLimitError.
+    const raw = JSON.stringify({
+      model: "deepseek-v4.1-flash-free",
+      input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }],
+    });
+
+    // Act
+    const prepared = prepareAnonymousBody(raw, "responses");
+
+    // Assert
+    const parsed = JSON.parse(prepared.body) as Record<string, unknown>;
+    const instructions = typeof parsed["instructions"] === "string" ? parsed["instructions"] : "";
+    assert.ok(instructions.includes("<env>"), "responses free-lane body must carry <env> in instructions");
+    assert.ok(instructions.includes("Working directory:"));
+    assert.ok(instructions.includes("</env>"));
+    assert.equal(parsed["messages"], undefined, "responses body must not gain a top-level messages field");
+  });
+
+  it("free-lane env injection preserves existing anthropic system prompts and responses instructions", () => {
+    const anthropic = prepareAnonymousBody(
+      JSON.stringify({
+        model: "deepseek-v4.1-flash-free",
+        max_tokens: 64,
+        system: "You are terse.",
+        messages: [{ role: "user", content: "hello" }],
+      }),
+      "anthropic",
+    );
+    const anthropicBody = JSON.parse(anthropic.body) as Record<string, unknown>;
+    assert.ok(String(anthropicBody["system"]).includes("You are terse."));
+    assert.ok(String(anthropicBody["system"]).includes("<env>"));
+
+    const responses = prepareAnonymousBody(
+      JSON.stringify({ model: "deepseek-v4.1-flash-free", instructions: "Be brief.", input: "hello" }),
+      "responses",
+    );
+    const responsesBody = JSON.parse(responses.body) as Record<string, unknown>;
+    assert.ok(String(responsesBody["instructions"]).includes("Be brief."));
+    assert.ok(String(responsesBody["instructions"]).includes("<env>"));
+  });
 });

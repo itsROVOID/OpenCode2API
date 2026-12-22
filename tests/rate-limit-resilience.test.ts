@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { KeyPool } from "../src/auth/key-pool.js";
 import { DEFAULT_CONFIG, cloneConfig } from "../src/config/defaults.js";
 import { Gateway } from "../src/server/gateway.js";
-import { createLaneIdentity } from "../src/unlimited/lane.js";
-import { isQuotaWall } from "../src/unlimited/guard.js";
+import { createLaneIdentity, normalizePrefix64 } from "../src/unlimited/lane.js";
+import { MAX_HOP_TRIES, isQuotaWall } from "../src/unlimited/guard.js";
 import * as unlimitedModule from "../src/unlimited/index.js";
 import * as workerUnlimitedModule from "../src/worker/unlimited.js";
 import { collectCandidates } from "../src/worker/unlimited-candidates.js";
@@ -26,6 +26,8 @@ describe("rate-limit resilience (RED regression suite)", () => {
       true,
     );
     assert.equal(isQuotaWall(400, '{"error":{"message":"Account budget exceeded"}}'), true);
+    assert.equal(isQuotaWall(400, '{"error":{"message":"You\'ve used today\'s free messages."}}'), true);
+    assert.equal(isQuotaWall(400, '{"error":{"message":"You’ve used today’s free messages."}}'), true);
     assert.equal(isQuotaWall(400, '{"error":{"message":"invalid model"}}'), false);
   });
 
@@ -257,7 +259,7 @@ describe("rate-limit resilience (RED regression suite)", () => {
       );
       assert.equal(outcome.response?.status, 400);
       assert.equal(outcome.upstreamProtocol, "anthropic");
-      assert.equal(seenUrls.length, 2);
+      assert.equal(seenUrls.length, MAX_HOP_TRIES);
       assert.ok(
         seenUrls.every((u) => u.includes("opencode.ai")),
         "anonymous phase must stay on OpenCode lanes (no cross-provider fallback)",
@@ -327,12 +329,18 @@ describe("rate-limit resilience (RED regression suite)", () => {
     assert.equal(totalBytes, 9000);
   });
 
-  it("Worker forwardWithUnlimitedGuard tries each concrete candidate once (no wrap-around) and preserves Retry-After", async () => {
+  it("Worker forwardWithUnlimitedGuard bounds a quota-walled request to MAX_HOP_TRIES fresh edges and preserves Retry-After", async () => {
     workerUnlimitedModule.resetWorkerCircuitBreaker();
     const seenUrls: string[] = [];
-    const mockFetch: typeof fetch = async (input) => {
+    const seenEdges: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       seenUrls.push(url);
+      const cf = (init as Record<string, unknown> | undefined)?.["cf"] as
+        | Record<string, unknown>
+        | undefined;
+      const edge = typeof cf?.["resolveOverride"] === "string" ? cf["resolveOverride"] : "";
+      seenEdges.push(edge);
       return new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', {
         status: 429,
         headers: { "Retry-After": "60" },
@@ -348,8 +356,17 @@ describe("rate-limit resilience (RED regression suite)", () => {
       {},
       mockFetch,
     );
-    assert.equal(seenUrls.length, 2, `expected 2 distinct upstream calls, got ${seenUrls.length}`);
-    assert.equal(new Set(seenUrls).size, 2, `expected 2 unique upstream URLs, got ${seenUrls.join(", ")}`);
+    assert.equal(
+      seenUrls.length,
+      MAX_HOP_TRIES,
+      `expected ${MAX_HOP_TRIES} bounded hops, got ${seenUrls.length}`,
+    );
+    assert.equal(new Set(seenUrls).size, 2, `expected both OpenCode lanes, got ${seenUrls.join(", ")}`);
+    assert.equal(
+      new Set(seenEdges.map((edge) => normalizePrefix64(edge))).size,
+      MAX_HOP_TRIES,
+      "every hop must rotate to a distinct /64 prefix",
+    );
     assert.equal(res.status, 429);
     assert.equal(res.headers.get("retry-after"), "60");
   });
@@ -390,7 +407,7 @@ describe("rate-limit resilience (RED regression suite)", () => {
     assert.ok(retryAfter > 0 && retryAfter <= 60, `expected Retry-After in (0, 60], got ${retryAfter}`);
   });
 
-  it("AttemptRunner.runAnonymous tries each candidate once and fast-fails during long cooldown", async () => {
+  it("AttemptRunner.runAnonymous bounds a quota-walled request to MAX_HOP_TRIES fresh edges and fast-fails during long cooldown", async () => {
     const cfg = cloneConfig(DEFAULT_CONFIG);
     const gateway = new Gateway(cfg);
     let call = 0;
@@ -407,11 +424,11 @@ describe("rate-limit resilience (RED regression suite)", () => {
       const ids = createLaneIdentity("gw").ids;
       const body = JSON.stringify({ model: "beam-free", messages: [{ role: "user", content: "hi" }] });
       const first = await gateway.runner.runAnonymous("chat", body, ids, "req_anon_1", "beam-free");
-      assert.equal(call, 2, `expected 2 distinct upstream calls, got ${call}`);
+      assert.equal(call, MAX_HOP_TRIES, `expected ${MAX_HOP_TRIES} bounded hops, got ${call}`);
       assert.equal(first.response?.status, 429);
 
       const second = await gateway.runner.runAnonymous("chat", body, ids, "req_anon_2", "beam-free");
-      assert.equal(call, 2, "fast-fail must make 0 additional upstream fetch calls");
+      assert.equal(call, MAX_HOP_TRIES, "fast-fail must make 0 additional upstream fetch calls");
       assert.equal(second.response?.status, 429);
       const retryAfter = Number(second.response?.headers.get("retry-after") ?? "0");
       assert.ok(retryAfter > 0 && retryAfter <= 60, `expected Retry-After in (0, 60], got ${retryAfter}`);
@@ -538,6 +555,152 @@ describe("rate-limit resilience (RED regression suite)", () => {
         ([k]) => k.toLowerCase() === "retry-after",
       )?.[1];
       assert.equal(String(headerValue ?? ""), "3600");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("Worker forwardWithUnlimitedGuard retries the primary OpenCode lane on fresh /64 edges after a burned first edge", async () => {
+    workerUnlimitedModule.resetWorkerCircuitBreaker();
+    const edges: string[] = [];
+    let inferenceCalls = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const cf = (init as Record<string, unknown> | undefined)?.["cf"] as
+        | Record<string, unknown>
+        | undefined;
+      const edge = typeof cf?.["resolveOverride"] === "string" ? cf["resolveOverride"] : "";
+      edges.push(edge);
+      if (url.includes("/inference")) {
+        inferenceCalls += 1;
+        if (inferenceCalls >= 2) {
+          return new Response('{"id":"chatcmpl_ok","choices":[]}', {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+      return new Response(
+        '{"type":"error","error":{"type":"FreeUsageLimitError","message":"You\'ve used today\'s free messages."}}',
+        { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "43200" } },
+      );
+    };
+    const initial = createLaneIdentity("worker").ids;
+
+    const res = await workerUnlimitedModule.forwardWithUnlimitedGuard(
+      {},
+      "chat",
+      { model: "deepseek-v4.1-flash-free", messages: [{ role: "user", content: "hi" }] },
+      initial,
+      {},
+      mockFetch,
+    );
+
+    assert.equal(res.status, 200, "a fresh proxy must reach a clean edge instead of returning 429");
+    assert.ok(edges.length >= 3, `expected the primary lane on a fresh edge, got ${edges.length} attempts`);
+    const prefixes = edges.map((edge) => normalizePrefix64(edge));
+    assert.equal(new Set(prefixes).size, prefixes.length, "every hop must use a distinct /64 prefix");
+  });
+
+  it("non-quota 400 responses rotate candidates once without burning edge prefixes", async () => {
+    workerUnlimitedModule.resetWorkerCircuitBreaker();
+    const workerBlacklistBefore = workerUnlimitedModule.getWorkerGuard().snapshot().blacklist.length;
+    let workerCalls = 0;
+    const workerFetch: typeof fetch = async () => {
+      workerCalls += 1;
+      return new Response('{"error":{"message":"invalid tool schema"}}', {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const workerRes = await workerUnlimitedModule.forwardWithUnlimitedGuard(
+      {},
+      "chat",
+      { model: "deepseek-v4.1-flash-free", messages: [{ role: "user", content: "hi" }] },
+      createLaneIdentity("worker").ids,
+      {},
+      workerFetch,
+    );
+    assert.equal(workerRes.status, 400);
+    assert.equal(workerCalls, 2, "a non-quota 400 must try each candidate once, not 12 hops");
+    assert.equal(
+      workerUnlimitedModule.getWorkerGuard().snapshot().blacklist.length,
+      workerBlacklistBefore,
+      "a non-quota 400 must not blacklist edge prefixes",
+    );
+
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    const gateway = new Gateway(cfg);
+    let daemonCalls = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      daemonCalls += 1;
+      return new Response('{"error":{"message":"invalid tool schema"}}', {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const outcome = await gateway.runner.runAnonymous(
+        "chat",
+        JSON.stringify({ model: "deepseek-v4.1-flash-free", messages: [{ role: "user", content: "hi" }] }),
+        createLaneIdentity("gw").ids,
+        "req_bad_400",
+        "deepseek-v4.1-flash-free",
+      );
+      assert.equal(outcome.response?.status, 400);
+      assert.equal(daemonCalls, 2, "a non-quota 400 must try each candidate once, not 12 hops");
+      assert.equal(
+        gateway.runner.guard.snapshot().blacklist.length,
+        0,
+        "a non-quota 400 must not blacklist edge prefixes",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("AttemptRunner.runAnonymous retries the primary OpenCode lane on fresh /64 edges after a burned first edge", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    const gateway = new Gateway(cfg);
+    const edges: string[] = [];
+    let inferenceCalls = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const cf = (init as Record<string, unknown> | undefined)?.["cf"] as
+        | Record<string, unknown>
+        | undefined;
+      const edge = typeof cf?.["resolveOverride"] === "string" ? cf["resolveOverride"] : "";
+      edges.push(edge);
+      if (url.includes("/inference")) {
+        inferenceCalls += 1;
+        if (inferenceCalls >= 2) {
+          return new Response('{"id":"chatcmpl_ok","choices":[]}', {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+      return new Response(
+        '{"type":"error","error":{"type":"FreeUsageLimitError","message":"You\'ve used today\'s free messages."}}',
+        { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "43200" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const outcome = await gateway.runner.runAnonymous(
+        "chat",
+        JSON.stringify({ model: "deepseek-v4.1-flash-free", messages: [{ role: "user", content: "hi" }] }),
+        createLaneIdentity("gw").ids,
+        "req_fresh_edge",
+        "deepseek-v4.1-flash-free",
+      );
+
+      assert.equal(outcome.response?.status, 200);
+      assert.ok(edges.length >= 3, `expected the primary lane on a fresh edge, got ${edges.length} attempts`);
+      const prefixes = edges.map((edge) => normalizePrefix64(edge));
+      assert.equal(new Set(prefixes).size, prefixes.length, "every hop must use a distinct /64 prefix");
     } finally {
       globalThis.fetch = originalFetch;
     }
