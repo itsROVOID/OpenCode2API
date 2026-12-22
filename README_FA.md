@@ -154,11 +154,11 @@ node opencode2api-proxy.js
 فایل [`render.yaml`](./render.yaml) یک سرویس Web Render با دستور `node dist/cli.js both` روی یک پورت تعریف می‌کند:
 
 1. در Render گزینه **New -> Blueprint** را انتخاب و این مخزن را متصل کنید.
-2. مقادیر حساس (`sync: false`) را وارد کنید: `API_KEY`، `OPENCODE_ZEN_KEYS`، `OPENCODE_GO_KEYS`، `RELAY_AUTH_TOKEN`.
-3. استقرار را انجام دهید. مقدار `PORT` به صورت خودکار مدیریت می‌شود؛ Health check برابر `/healthz`، API برابر `/v1/*` و رله برابر `/relay/opencode` (سلامت `/relay/health`) است.
+2. مقادیر حساس (`sync: false`) را وارد کنید: `API_KEY`، `ADMIN_PASSWORD`، `OPENCODE_ZEN_KEYS`، `OPENCODE_GO_KEYS`، `RELAY_AUTH_TOKEN`.
+3. استقرار را انجام دهید. مقدار `PORT` به صورت خودکار مدیریت می‌شود؛ Health check برابر `/healthz`، API برابر `/v1/*`، رله برابر `/relay/opencode` (سلامت `/relay/health`) و پنل مدیریت روی همان پورت در `/admin` است.
 4. در صورت نیاز یک Cloudflare Worker را با `UPSTREAM_RELAY=https://<your-service>.onrender.com` و `UPSTREAM_RELAY_TOKEN` برابر با `RELAY_AUTH_TOKEN` به آن وصل کنید.
 
-مقدار `WEBUI_ENABLED=false` در Blueprint تنظیم شده چون Render در هر سرویس یک پورت ارائه می‌دهد. سرویس‌های رایگان Render پس از بی‌کاری خاموش می‌شوند.
+چون Render در هر سرویس یک پورت ارائه می‌دهد، Blueprint پنل مدیریت را با `WEBUI_ENABLED=true`، `WEBUI_PATH=/admin` و `WEBUI_SHARED_PORT=true` روی همان پورت API فعال می‌کند. سرویس‌های رایگان Render پس از بی‌کاری خاموش می‌شوند.
 
 #### Vercel
 
@@ -200,6 +200,7 @@ node opencode2api-proxy.js
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | متنی / حساس | نام کاربری و رمز پنل مدیریت |
 | `WEBUI_PATH` / `ADMIN_PATH` | متنی | مسیر اختصاصی پنل مدیریت (مثلاً `/admin`) |
 | `WEBUI_ENABLED` | متنی | برای غیرفعال کردن کامل پنل، `false` بگذارید |
+| `WEBUI_SHARED_PORT` | متنی | با `true` پنل روی پورت API در `WEBUI_PATH` (غیر از `/`) سرو می‌شود |
 | `API_KEY` | حساس | کلید Bearer کلاینت‌ها |
 | `OPENCODE_ZEN_KEYS` | حساس | کلیدهای OpenCode Zen (جدا شده با کاما) |
 | `OPENCODE_GO_KEYS` | حساس | کلیدهای OpenCode Go (جدا شده با کاما) |

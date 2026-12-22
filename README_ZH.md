@@ -154,11 +154,11 @@ node opencode2api-proxy.js
 [`render.yaml`](./render.yaml) 定义一个 Render Web Service，在单端口上运行 `node dist/cli.js both`：
 
 1. 在 Render 中选择 **New -> Blueprint**，连接本仓库。
-2. 填写标记为 `sync: false` 的机密：`API_KEY`、`OPENCODE_ZEN_KEYS`、`OPENCODE_GO_KEYS`、`RELAY_AUTH_TOKEN`。
-3. 部署。自动处理 `PORT`；健康检查为 `/healthz`，API 为 `/v1/*`，Relay 为 `/relay/opencode`（健康检查 `/relay/health`）。
+2. 填写标记为 `sync: false` 的机密：`API_KEY`、`ADMIN_PASSWORD`、`OPENCODE_ZEN_KEYS`、`OPENCODE_GO_KEYS`、`RELAY_AUTH_TOKEN`。
+3. 部署。自动处理 `PORT`；健康检查为 `/healthz`，API 为 `/v1/*`，Relay 为 `/relay/opencode`（健康检查 `/relay/health`），控制面板挂载在同一端口的 `/admin`。
 4. 可选：将 Cloudflare Worker 的 `UPSTREAM_RELAY` 设为 `https://<your-service>.onrender.com`，`UPSTREAM_RELAY_TOKEN` 设为相同的 `RELAY_AUTH_TOKEN`。
 
-Blueprint 中设置了 `WEBUI_ENABLED=false`，因为 Render 每个服务只暴露一个端口。Render 免费服务空闲后会休眠。
+因为 Render 每个服务只暴露一个端口，Blueprint 使用 `WEBUI_ENABLED=true`、`WEBUI_PATH=/admin` 和 `WEBUI_SHARED_PORT=true` 将控制面板挂载到 API 端口。Render 免费服务空闲后会休眠。
 
 #### Vercel
 
@@ -200,6 +200,7 @@ Vercel 函数存在与套餐相关的执行时长限制和共享出口 IP；流�
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 文本 / 机密 | 控制面板用户名和密码 |
 | `WEBUI_PATH` / `ADMIN_PATH` | 文本 | 自定义控制面板路径（例如 `/admin`） |
 | `WEBUI_ENABLED` | 文本 | 设为 `false` 可完全禁用面板 |
+| `WEBUI_SHARED_PORT` | 文本 | 设为 `true` 时面板挂载在 API 端口的 `WEBUI_PATH`（非 `/`） |
 | `API_KEY` | 机密 | 客户端 Bearer 认证密钥 |
 | `OPENCODE_ZEN_KEYS` | 机密 | OpenCode Zen 密钥（逗号分隔） |
 | `OPENCODE_GO_KEYS` | 机密 | OpenCode Go 密钥（逗号分隔） |

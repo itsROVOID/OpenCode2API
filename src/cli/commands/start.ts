@@ -12,7 +12,7 @@ import {
 import { Gateway } from "../../server/gateway.js";
 import { RequestDispatcher, startServer } from "../../server/dispatcher.js";
 import { registerRoutes } from "../../server/routes.js";
-import { startWebUIServer } from "../../server/admin/server.js";
+import { startWebUIServer, WebUIServer } from "../../server/admin/server.js";
 import { SessionStore } from "../../server/admin/session.js";
 import { ServerStateManager } from "../../server/state-store.js";
 import { CatalogRefresher } from "../../proxy/catalog-refresh.js";
@@ -77,29 +77,58 @@ export async function runStartCommand(
   const relayHandler = relayEnabled
     ? createRelayHandler(relayConfigFromEnv(process.env, runtime.relayToken))
     : undefined;
+  const refresher = new CatalogRefresher(gateway, applied);
+  const webuiSharedFlag = (process.env["WEBUI_SHARED_PORT"] ?? "").trim().toLowerCase();
+  const webuiShared =
+    applied.webui.enabled && ["1", "true", "yes", "on"].includes(webuiSharedFlag);
+  const webuiPath = (applied.webui.path ?? "/").trim() || "/";
+  if (webuiShared && webuiPath === "/") {
+    throw new Error(
+      "WEBUI_SHARED_PORT requires WEBUI_PATH to be a non-root path such as /admin",
+    );
+  }
+  const webuiOptions = {
+    sessions,
+    stateManager,
+    configStore: store,
+    refresher,
+  };
+  const sharedWebui = webuiShared
+    ? new WebUIServer(gateway, applied, webuiOptions)
+    : undefined;
   const listen = hostPort(applied.listen, options);
   const server = await startServer(
     dispatcher,
     listen,
-    relayHandler !== undefined ? { relay: relayHandler } : {},
+    {
+      ...(relayHandler !== undefined ? { relay: relayHandler } : {}),
+      ...(sharedWebui !== undefined
+        ? {
+            webui: {
+              path: webuiPath,
+              handle: (request, response) => sharedWebui.handle(request, response),
+            },
+          }
+        : {}),
+    },
   );
+  const webuiBase = webuiPath === "/" ? "" : `/${webuiPath.replace(/^\/+|\/+$/g, "")}`;
   console.log(
     `[OpenCode2API] API server listening on ${listen} (models: ${gateway.catalog.list().length})` +
-      (relayHandler !== undefined ? " [relay mounted at /relay/opencode]" : ""),
+      (relayHandler !== undefined ? " [relay mounted at /relay/opencode]" : "") +
+      (sharedWebui !== undefined ? ` [webui mounted at ${webuiBase || "/"}]` : ""),
   );
 
-  const refresher = new CatalogRefresher(gateway, applied);
   await refresher.start();
 
   let webuiServer: Awaited<ReturnType<typeof startWebUIServer>> | undefined;
-  if (applied.webui.enabled) {
-    webuiServer = await startWebUIServer(gateway, applied.webui.listen, {
-      sessions,
-      stateManager,
-      configStore: store,
-      refresher,
-    });
+  if (applied.webui.enabled && sharedWebui === undefined) {
+    webuiServer = await startWebUIServer(gateway, applied.webui.listen, webuiOptions);
     console.log(`[OpenCode2API] Control WebUI listening on ${applied.webui.listen}`);
+  } else if (sharedWebui !== undefined) {
+    console.log(
+      `[OpenCode2API] Control WebUI mounted on ${listen}${webuiBase || "/"}`,
+    );
   }
 
   const shutdown = (): void => {

@@ -264,11 +264,11 @@ Cloud platforms run the Proxy and Relay together in one deployment using environ
 [`render.yaml`](./render.yaml) defines one ready-to-deploy Render Web Service running `node dist/cli.js both` on a single port:
 
 1. In Render: **New -> Blueprint**, select this repository.
-2. Fill the `sync: false` secrets: `API_KEY`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`.
-3. Deploy. `PORT` is handled automatically; health check is `/healthz`, API is `/v1/*`, and the relay is `/relay/opencode` (health `/relay/health`).
+2. Fill the `sync: false` secrets: `API_KEY`, `ADMIN_PASSWORD`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`.
+3. Deploy. `PORT` is handled automatically; health check is `/healthz`, API is `/v1/*`, the relay is `/relay/opencode` (health `/relay/health`), and the control WebUI is mounted on the same port at `/admin`.
 4. Optionally point a Cloudflare Worker at it with `UPSTREAM_RELAY=https://<your-service>.onrender.com` and `UPSTREAM_RELAY_TOKEN` matching `RELAY_AUTH_TOKEN`.
 
-`WEBUI_ENABLED=false` is set in the Blueprint because Render exposes one port per service. Free Render services spin down after idle periods.
+Render exposes one port per service, so the Blueprint enables the WebUI with `WEBUI_ENABLED=true`, `WEBUI_PATH=/admin`, and `WEBUI_SHARED_PORT=true`, which mounts the control panel on the API port instead of a separate listener. Free Render services spin down after idle periods.
 
 #### Vercel
 
@@ -311,6 +311,7 @@ In your Worker, go to **Settings -> Variables and Secrets** and configure as nee
 | `ADMIN_PASSWORD` / `WEBUI_PASSWORD` | Secret | `admin` | Password for the control WebUI (change from default in production!) |
 | `WEBUI_PATH` / `ADMIN_PATH` | Text | `/` | Web path where the control panel is served (e.g. `/admin`). When customized, `/` returns API health JSON. |
 | `WEBUI_ENABLED` | Text | `true` | Set to `false` to completely disable the control WebUI |
+| `WEBUI_SHARED_PORT` | Text | `false` | Set to `true` to mount the WebUI on the API port at `WEBUI_PATH` (must be non-root, e.g. `/admin`) instead of a separate listener |
 | `API_KEY` | Secret | *(None)* | Client bearer authorization key. Required if clients must authenticate. |
 | `OPENCODE_ZEN_KEYS` | Secret | *(None)* | OpenCode Zen key(s), comma-separated. |
 | `OPENCODE_GO_KEYS` | Secret | *(None)* | OpenCode Go key(s), comma-separated. |
@@ -836,6 +837,7 @@ Environment variables are supported by the local daemon, Docker, Vercel, Render,
 | `ADMIN_PASSWORD` / `WEBUI_PASSWORD` | Both | `admin` | Password for the control WebUI (change from default in production!) |
 | `WEBUI_PATH` / `ADMIN_PATH` | Both | `/` | Web path where the control panel is served (e.g. `/admin`). When set, `/` returns health JSON. |
 | `WEBUI_ENABLED` | Both | `true` | Set to `false` to completely disable the control WebUI |
+| `WEBUI_SHARED_PORT` | Both | `false` | Set to `true` to mount the WebUI on the API port at `WEBUI_PATH` (must be non-root, e.g. `/admin`) instead of a separate listener |
 | `SESSION_TTL_MINUTES` | Both | `43200` | Admin session cookie lifetime in minutes (default 30 days = 43,200 min) |
 | `CF_API_TOKEN` | Worker | *(None)* | Scoped Cloudflare API token (`Workers Scripts: Edit`) for one-click Worker in-panel updates |
 | `CF_ACCOUNT_ID` | Worker | *(Auto)* | Cloudflare Account ID (auto-discovered if token has access to one account) |

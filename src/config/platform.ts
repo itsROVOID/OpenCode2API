@@ -177,5 +177,20 @@ export function applyPlatformEnv(
       result.webui = { ...result.webui, listen: `${webuiHost}:${currentPort}` };
     }
   }
+  const webuiPath = env["WEBUI_PATH"]?.trim() ?? env["ADMIN_PATH"]?.trim();
+  if (webuiPath !== undefined && webuiPath !== "") {
+    result.webui = { ...result.webui, path: webuiPath };
+  }
+  if (env["ADMIN_USERNAME"]?.trim()) {
+    result.webui = { ...result.webui, username: env["ADMIN_USERNAME"].trim() };
+  }
+  const webuiPassword = env["ADMIN_PASSWORD"] ?? env["WEBUI_PASSWORD"];
+  if (webuiPassword !== undefined && webuiPassword !== "") {
+    result.webui = {
+      ...result.webui,
+      password: webuiPassword,
+      password_hash: undefined,
+    };
+  }
   return result;
 }

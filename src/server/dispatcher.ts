@@ -189,20 +189,62 @@ export async function readBody(request: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+// Shared WebUI mount handed to startServer. The WebUI is served on the API
+// port under basePath so single-port hosts (Render, PaaS, Docker) can expose
+// both the API and the control panel.
+export interface SharedWebUIMount {
+  path: string;
+  handle: (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
+}
+
+function normalizedBasePath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "/") {
+    return "";
+  }
+  return (trimmed.startsWith("/") ? trimmed : `/${trimmed}`).replace(/\/+$/, "");
+}
+
+// matchesWebUIPath reports whether a request path belongs to the shared WebUI
+// mount. A root mount is rejected so it cannot shadow the API routes.
+export function matchesWebUIPath(path: string, basePath: string): boolean {
+  const base = normalizedBasePath(basePath);
+  if (base === "") {
+    return false;
+  }
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return normalizedPath === base || normalizedPath.startsWith(`${base}/`);
+}
+
 // startServer starts the API server and returns it. When a relay handler is
-// mounted, /relay/* is served by the relay and every other path by the API
+// mounted, /relay/* is served by the relay, when a shared WebUI is mounted its
+// base path is served by the control panel, and every other path by the API
 // dispatcher on the same port and process.
 export function startServer(
   dispatcher: RequestDispatcher,
   listen: string,
   options: {
     relay?: (request: IncomingMessage, response: ServerResponse) => void;
+    webui?: SharedWebUIMount;
   } = {},
 ): Promise<Server> {
   const server = createServer((request, response) => {
     const path = (request.url ?? "").split("?")[0] ?? "";
     if (options.relay !== undefined && path.startsWith("/relay/")) {
       options.relay(request, response);
+      return;
+    }
+    if (options.webui !== undefined && matchesWebUIPath(path, options.webui.path)) {
+      void Promise.resolve(options.webui.handle(request, response)).catch(() => {
+        if (!response.headersSent) {
+          const body = `${JSON.stringify({ error: { message: "internal error", type: "server_error" } })}\n`;
+          response.writeHead(500, {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+          });
+          response.end(body);
+        }
+      });
       return;
     }
     void dispatcher.dispatch(request, response);
