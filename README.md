@@ -43,7 +43,7 @@
   - [Automatic Update System](#automatic-update-system)
   - [Protocol Conversion](#protocol-conversion)
   - [Key Rotation & Failure Handling](#key-rotation--failure-handling)
-  - [Unlimited Lane & Dual-Lane Architecture](#unlimited-lane--dual-lane-architecture)
+  - [Unlimited Lane & Self-Healing Architecture](#unlimited-lane--self-healing-architecture)
   - [Environment Variables](#environment-variables)
 - [Development & Testing](#development--testing)
   - [Continuous Integration (CI)](#continuous-integration-ci)
@@ -75,7 +75,7 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
 | --- | --- | --- |
 | **Protocol Coverage** | OpenAI `/v1/chat/completions` only | **Triple Protocol:** Native OpenAI Chat, `/v1/responses` (reasoning/streams), and native **Anthropic `/v1/messages`** |
 | **Runtime Footprint** | Requires global Node.js + OpenCode CLI subprocess | Single self-contained binary, 1-command Docker / npm, or zero-local-dependency Cloudflare Worker bundle |
-| **Rate Limits & 429s** | Dies when anonymous IP quota hits | Automatic proxy/key pooling, exponential cooldown circuit breakers, DoH IPv6 edge pool rotation, and Kilo tier failover |
+| **Rate Limits & 429s** | Dies when anonymous IP quota hits | Automatic key pooling, exponential cooldown circuit breakers, and DoH IPv6 edge pool rotation across 12 distinct `/64` prefixes |
 | **Tool Calling & Streaming** | Often breaks on SSE or tool schemas | Full native tool-call translation, structured reasoning tokens, and first-event SSE timeout protection |
 | **Context Window Preservation** | Truncates to 200k/256k | Auto-detects and preserves full **1,000,000 token context windows** without down-tiering |
 | **Control Plane** | None (headless terminal logs) | Full-featured Control WebUI & AI Chat Suite with Light/Dark themes, file preview, metrics, and one-click self-updating |
@@ -109,9 +109,8 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
   - Preserves 1M context windows without down-tiering in free equivalents.
 - **Protocol-Native Routing**: A request is sent in the upstream's own protocol, so no conversion happens on the hot path unless the client asked for a different one.
 - **Key Rotation & Cooldown**: A 401, 403 or 429 rotates to the next key of the tier; the failing key is cooled down with an exponential backoff, and a non-retryable 4xx leaves the tier immediately.
-- **Dual-Lane Self-Healing & Quota Bypass**:
-  - **OpenCode Unlimited Lane**: Discovers live Cloudflare `AAAA` edge pools via DoH (`1.1.1.1/dns-query`), steers Worker subrequests with `cf.resolveOverride`, rotates device/session/project identities on `QuotaExceeded` / `429` walls (up to 8 hops), and blacklists burned `/64` prefixes.
-  - **Kilo Free Gateway Failover**: Seamless secondary fallback to high-throughput free models without quotas, automatically rotating past 400 `context_length_exceeded`, 401, 403, and 404 errors while prioritizing 1M models.
+- **OpenCode Self-Healing & Quota Bypass**:
+  - **OpenCode Unlimited Lane**: Discovers live Cloudflare `AAAA` edge pools via DoH (`1.1.1.1/dns-query`), steers Worker subrequests with `cf.resolveOverride`, rotates device/session/project identities on `QuotaExceeded` / `429` walls (up to 12 hops, one per distinct `/64` prefix), and blacklists burned `/64` prefixes. Group aliases (`auto`, `sota`) resolve to OpenCode free models; the chain never switches provider.
 - **Full SSE Streaming**: Reasoning deltas, tool call arguments and the usage report survive the trip, and a non-streaming client gets the same answer collapsed back into one document.
 - **Complete Vector Branding Suite**: Parametric SVG logo marks, favicons, Apple touch icons, PWA icons, 1200x630 banner, and full OpenGraph/Twitter SEO metadata.
 - **Modern Toolchains & Quality**:
@@ -291,8 +290,6 @@ In your Worker, go to **Settings** -> **Variables and Secrets** and configure as
 | `CF_API_TOKEN` | Secret | *(None)* | Cloudflare API token with `Workers Scripts: Edit` permission for one-click in-panel updates |
 | `CF_ACCOUNT_ID` | Text | *(Auto-discovered)* | Optional Cloudflare Account ID for updates (auto-discovered if token has access to one account) |
 | `CF_WORKER_NAME` | Text | *(Inferred)* | Optional Worker script name (inferred from `*.workers.dev` subdomain or defaults to `opencode2api-proxy`) |
-| `KILO_API_KEY` | Secret | *(None)* | Kilo Free Gateway key for zero-quota fallback |
-| `KILO_API_BASE` | Text | `https://api.kilo.ai/v1` | Kilo API base URL |
 | `UPSTREAM_ZEN` | Text | `https://opencode.ai/zen` | Zen upstream base URL |
 | `UPSTREAM_GO` | Text | `https://opencode.ai/zen/go` | Go upstream base URL |
 | `UPSTREAM_ANONYMOUS` | Text | `https://opencode.ai/inference` | Anonymous free upstream base URL |
@@ -707,9 +704,9 @@ Put several keys in `zen_keys` or `go_keys` and the router distributes the reque
 5. **Tier fallback**: When the first tier is exhausted, the next tier in the prefer order takes over.
 6. **Anonymous first**: A free model starts on the anonymous lane when `anonymous` is enabled, and falls back to the authenticated tiers when the anonymous lane rejects it.
 
-### Unlimited Lane & Dual-Lane Architecture
+### Unlimited Lane & Self-Healing Architecture
 
-OpenCode enforces strict rate limits and device quotas on free-tier inference (`[429]: Free usage limit reached`). OpenCode2API provides a dual-lane architecture to maintain high availability:
+OpenCode enforces strict rate limits and per-egress-IP daily quotas on free-tier inference (`[429]: Free usage limit reached`). OpenCode2API keeps a single OpenCode provider chain and minimizes quota walls by rotating the egress `/64` prefix so each hop can claim a separate daily counter:
 
 ```text
 Incoming Client Request
@@ -719,25 +716,23 @@ Incoming Client Request
  │ Quota Check  │
  └──────┬───────┘
         │
-        ├────────────────────────────────────────────────┐
-        ▼ (Lane A)                                       ▼ (Lane B)
- ┌───────────────────────────────┐              ┌─────────────────────────────────┐
- │ OpenCode v2.2.5 Direct Lane   │              │ Kilo Free Gateway Failover      │
- ├───────────────────────────────┤              ├─────────────────────────────────┤
- │ • Live DoH Cloudflare AAAA    │              │ • Zero-quota free tier models   │
- │ • cf.resolveOverride routing  │ ──(Quota ──► │ • Automatic secondary fallback  │
- │ • /64 block blacklist (200)   │    Wall)     │ • KILO_API_KEY / KILO_API_BASE  │
- │ • Clean device ID generation  │              └─────────────────────────────────┘
- │ • Auto-hop (up to 8 attempts) │
- └───────────────────────────────┘
+        ▼
+ ┌────────────────────────────────┐
+ │ OpenCode v2.2.5 Direct Lane    │
+ ├────────────────────────────────┤
+ │ • Live DoH Cloudflare AAAA     │
+ │ • cf.resolveOverride routing   │
+ │ • /64 block blacklist (200)    │
+ │ • Clean device ID generation   │
+ │ • Auto-hop (up to 12 attempts) │
+ └────────────────────────────────┘
 ```
 
 1. **OpenCode v2.2.5 Direct Lane (`zen-lane` & `zen-guard`)**:
-   - **Live DoH Edge Pool**: Resolves live `AAAA` records for `opencode.ai` via Cloudflare DNS-over-HTTPS (`1.1.1.1/dns-query`), falling back to verified Cloudflare IPv6 edge literals (`2606:4700:10::ac42:ad95`, `2606:4700:10::ac42:ad96`, `2606:4700:10::6814:2011`). On Cloudflare Workers, subrequests are steered directly via `cf.resolveOverride`.
-   - **Self-Healing Auto-Hop**: When an upstream request hits a `429`, `403 FreeTierError`, or body containing `QuotaExceeded` / `Free usage limit reached`, the guard normalizes the edge to its `/64` prefix, blacklists it, generates a fresh device identity (`ses_`, `msg_`, 40-hex `project`, 32-hex `machineId`), and retries with a new edge (up to `8` hops transparently).
+   - **Live DoH Edge Pool**: Resolves live `AAAA` records for `opencode.ai` via Cloudflare DNS-over-HTTPS (`1.1.1.1/dns-query`), falling back to a pool of verified Cloudflare IPv6 edges spanning 12 distinct `/64` prefixes. On Cloudflare Workers, subrequests are steered directly via `cf.resolveOverride`.
+   - **Self-Healing Auto-Hop**: When an upstream request hits a `429`, `403 FreeTierError`, or body containing `QuotaExceeded` / `Free usage limit reached`, the guard normalizes the edge to its `/64` prefix, blacklists it, generates a fresh device identity (`ses_`, `msg_`, 40-hex `project`, 32-hex `machineId`), and retries with a new edge (up to `12` hops transparently — one per `/64` prefix).
    - **Oldest-Block Recycling**: Blacklists up to 200 `/64` blocks. If all edges are blacklisted, it recycles the oldest block to prevent starvation.
-2. **Kilo Free Gateway Failover**:
-   - If direct OpenCode lanes are saturated or repeatedly blocked, configure `KILO_API_KEY` to enable instant fallback to high-throughput free models without quota limits.
+2. **No Cross-Provider Failure**: The chain never switches the selected OpenCode model or provider; group aliases (`auto`, `sota`) resolve to OpenCode native free models.
 3. **Diagnostic & Hop Endpoints**:
    - `GET /v1/unlimited/doctor` — Inspects outbound IPv6 `/64` egress, active edge and session identity, hop count, and blacklist telemetry.
    - `POST /v1/unlimited/hop` — Manually rotates to a fresh `/64` edge and identity immediately.
@@ -771,8 +766,6 @@ Both the local daemon and Cloudflare Worker support environment variables. The l
 | `CF_API_TOKEN` | Worker | *(None)* | Scoped Cloudflare API token (`Workers Scripts: Edit`) for one-click Worker in-panel updates |
 | `CF_ACCOUNT_ID` | Worker | *(Auto)* | Cloudflare Account ID (auto-discovered if token has access to one account) |
 | `CF_WORKER_NAME` | Worker | *(Inferred)* | Cloudflare Worker script name (inferred from subdomain or defaults to `opencode2api-proxy`) |
-| `KILO_API_KEY` | Both | *(None)* | Kilo Free Gateway API key for secondary quota failover |
-| `KILO_API_BASE` | Both | `https://api.kilo.ai/v1` | Kilo Free Gateway base API URL |
 | `UPSTREAM_ZEN` | Both | `https://opencode.ai/zen` | Zen upstream base URL |
 | `UPSTREAM_GO` | Both | `https://opencode.ai/zen/go` | Go upstream base URL |
 | `UPSTREAM_ANONYMOUS` | Both | `https://opencode.ai/inference` | Anonymous free upstream base URL |

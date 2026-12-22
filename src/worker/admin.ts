@@ -278,7 +278,6 @@ export function handleAdminMonitor(
       blacklisted_blocks: snap.blacklist.length,
       upstream_zen: env.UPSTREAM_ZEN ?? "https://opencode.ai/zen",
       upstream_anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference",
-      upstream_kilo: env.UPSTREAM_KILO ?? "https://api.kilo.ai/api/gateway",
     },
   };
   return jsonResp(overview, 200, corsHeaders);
@@ -315,7 +314,6 @@ export function handleAdminConfig(
         zen: env.UPSTREAM_ZEN ?? "https://opencode.ai/zen",
         go: env.UPSTREAM_GO ?? "https://opencode.ai/zen/go",
         anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference",
-        kilo: env.UPSTREAM_KILO ?? "https://api.kilo.ai/api/gateway",
       },
     },
     200,

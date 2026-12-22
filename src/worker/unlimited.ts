@@ -191,13 +191,10 @@ export async function forwardWithUnlimitedGuard(
       activeIDs,
       clientWantsStream,
     );
-    const init =
-      candidate.kind === "opencode"
-        ? buildEdgeFetchInit(
-            { method: "POST", headers: request.headers, body: request.body },
-            lane.edge,
-          )
-        : { method: "POST", headers: request.headers, body: request.body };
+    const init = buildEdgeFetchInit(
+      { method: "POST", headers: request.headers, body: request.body },
+      lane.edge,
+    );
 
     const response = await fetchImpl(request.url, init);
     if (response.status >= 200 && response.status < 300) {
@@ -225,12 +222,11 @@ export async function forwardWithUnlimitedGuard(
       quotaHit ||
       response.status >= 500 ||
       (response.status === 404 && candidate.modelOverride !== undefined) ||
-      ((isAnon || candidate.kind === "kilo") &&
-        (response.status === 401 || response.status === 403));
+      (isAnon && (response.status === 401 || response.status === 403));
     const shouldRotate =
       shouldCooldown ||
       response.status === 404 ||
-      ((isAnon || candidate.kind === "kilo") && response.status === 400);
+      (isAnon && response.status === 400);
     if (shouldCooldown) {
       workerBreaker.recordFailure(cid, response.status, response.headers, errorText, nowFn());
     }
@@ -241,7 +237,7 @@ export async function forwardWithUnlimitedGuard(
     return {
       status: shouldRotate ? 429 : response.status,
       bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
-      burnEdge: candidate.kind === "opencode",
+      burnEdge: true,
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge },
     };
   }, maxHops);

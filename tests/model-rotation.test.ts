@@ -36,13 +36,11 @@ describe("Model Rotation Protection", () => {
     // Act
     const candidates = collectCandidates(env, "sota");
 
-    // Assert: group aliases like sota can map to live kilo fallbacks
-    const hasKiloFallback = candidates.some(
-      (c) =>
-        c.kind === "kilo" &&
-        (c.modelOverride?.includes("nemotron-3.5-super-vl:free") ||
-          c.modelOverride?.includes("openrouter/free")),
+    // Assert: group aliases like sota resolve to a live OpenCode free model
+    // (single provider chain; no cross-provider fallback).
+    const resolved = candidates.some(
+      (c) => c.kind === "opencode" && c.modelOverride === "beam-free",
     );
-    assert.equal(hasKiloFallback, true, "sota alias should permit kilo fallback");
+    assert.equal(resolved, true, "sota alias should resolve to an OpenCode free model");
   });
 });

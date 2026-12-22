@@ -7,7 +7,7 @@ import {
 
 // Constants from scripts/zen-guard.sh.
 export const COOLDOWN_SECONDS = 75;
-export const MAX_HOP_TRIES = 8;
+export const MAX_HOP_TRIES = 12;
 export const BLACKLIST_MAX = 200;
 
 // GuardSnapshot describes the current state of the self-healing guard.
@@ -55,7 +55,7 @@ export function isQuotaWall(status: number, bodyText: string): boolean {
 }
 
 // UnlimitedGuard implements zen-guard and zen-hop: /64 prefix blacklisting,
-// oldest-block recycling, manual hop, and up-to-8-try self-healing rotation.
+// oldest-block recycling, manual hop, and up-to-12-try self-healing rotation.
 export class UnlimitedGuard {
   private blacklist: string[] = [];
   private lastHop = 0;

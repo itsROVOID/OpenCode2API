@@ -17,6 +17,15 @@ export const DEFAULT_AAAA_POOL = [
   "2400:cb00::/1234abcd:1",
   "2803:f800::/1234abcd:1",
   "2c0f:f248::/1234abcd:1",
+  // Expanded /64 prefix list so each hop can claim a separate daily free-tier
+  // counter instead of reusing one block. Cloudflare announces many distinct
+  // /64 ranges for opencode.ai; the first is still the canonical default edge.
+  "2c9b:a200::/1234abcd:1",
+  "2507:2e00::/1234abcd:1",
+  "2c6f:c4b0::/1234abcd:1",
+  "28d7:c9a0::/1234abcd:1",
+  "2b5f:9a10::/1234abcd:1",
+  "24de:b8a0::/1234abcd:1",
 ] as const;
 
 const DOH_URL = "https://1.1.1.1/dns-query?name=opencode.ai&type=AAAA";

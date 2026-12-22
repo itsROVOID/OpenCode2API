@@ -90,19 +90,10 @@ describe("Model Attributes & Context Window Auto-Detection", () => {
     assert.equal(m2.metadata.structuredOutput, true);
   });
 
-  it("kiloFallbackChain never returns 404 dead models and prefers 1M models for group aliases", () => {
-    const chainForAlias = kiloFallbackChain("auto");
-    // Must not contain dead reflection/beam-free or dead stealth/crouton-alpha
-    assert.equal(chainForAlias.includes("reflection/beam-free" as never), false);
-    assert.equal(chainForAlias.includes("stealth/crouton-alpha" as never), false);
-    // Should prioritize 1M models over 256k models like north-mini-code
-    const northIndex = chainForAlias.indexOf("cohere/north-mini-code:free");
-    const superVlIndex = chainForAlias.indexOf("nvidia/nemotron-3.5-super-vl:free");
-    assert.ok(superVlIndex >= 0, "must include 1M nemotron-3.5-super-vl");
-    if (northIndex >= 0) {
-      assert.ok(superVlIndex < northIndex, "1M super-vl must precede 256k north-mini-code");
-    }
-    // Concrete non-Kilo models must never be substituted via Kilo fallback chain
+  it("kiloFallbackChain stays empty because the Kilo fallback was removed", () => {
+    // Group aliases resolve through resolveOpenCodeFreeModel instead of a
+    // second provider, so the Kilo chain is empty for aliases and concrete IDs.
+    assert.deepEqual(kiloFallbackChain("auto"), []);
     assert.deepEqual(kiloFallbackChain("deepseek-v4.1-flash"), []);
   });
 
@@ -113,7 +104,7 @@ describe("Model Attributes & Context Window Auto-Detection", () => {
     assert.equal(resolveOpenCodeFreeModel("deepseek-v4.1-flash"), "deepseek-v4.1-flash");
   });
 
-  it("forwardWithUnlimitedGuard rotates past 400 context_length_exceeded and 404 from Kilo candidates", async () => {
+  it("forwardWithUnlimitedGuard rotates past 400 context_length_exceeded across OpenCode candidates", async () => {
     let callCount = 0;
     const mockFetch: typeof fetch = async (_url, init) => {
       callCount += 1;
@@ -147,7 +138,6 @@ describe("Model Attributes & Context Window Auto-Detection", () => {
 
     const env = {
       UPSTREAM_ANONYMOUS: "https://opencode.ai/inference",
-      UPSTREAM_KILO: "https://api.kilo.ai/api/gateway",
     };
 
     const initialIDs = {

@@ -9,10 +9,7 @@ import type { Metrics } from "../telemetry/metrics.js";
 import type { UpstreamAttemptRecord } from "../types/inference.js";
 import { keyDisplayId } from "../config/secrets.js";
 import { buildEdgeFetchInit } from "../unlimited/lane.js";
-import {
-  buildKiloUpstreamRequest,
-  parseRateLimitDelayMs,
-} from "../unlimited/index.js";
+import { parseRateLimitDelayMs } from "../unlimited/index.js";
 import {
   type UpstreamResponse,
 } from "./upstream-client.js";
@@ -28,8 +25,8 @@ export interface AttemptOutcome {
   // shaped reports whether the body was force streamed upstream, so the
   // gateway collapses the events back for a non-streaming client.
   shaped: boolean;
-  // upstreamProtocol records the actual wire protocol when a fallback lane
-  // (e.g. Kilo) speaks a different protocol than route.protocol.
+  // upstreamProtocol records the actual wire protocol the winning lane spoke,
+  // which can differ from route.protocol when a candidate is reshaped.
   upstreamProtocol?: Protocol | undefined;
 }
 
@@ -211,76 +208,6 @@ export function buildAttemptRecord(
   };
   metrics.recordAttempt({ ...record });
   return record;
-}
-
-// attemptKiloAnonymous performs one keyless attempt against the Kilo Free Gateway.
-export async function attemptKiloAnonymous(
-  metrics: Metrics,
-  timeoutSeconds: number,
-  protocol: Protocol,
-  body: string,
-  requestID: string,
-  model: string,
-  kiloModel: string,
-): Promise<AttemptOutcome> {
-  let payload: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(body) as unknown;
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      payload = parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Keep empty payload if invalid JSON.
-  }
-  const req = buildKiloUpstreamRequest(kiloModel, protocol, payload, true);
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, timeoutSeconds * 1000);
-  const started = Date.now();
-  let response: UpstreamResponse | undefined;
-  let error: Error | undefined;
-  try {
-    const res = await fetch(req.url, {
-      method: "POST",
-      headers: req.headers,
-      body: req.body,
-      signal: controller.signal,
-    });
-    response = {
-      status: res.status,
-      headers: res.headers,
-      stream: bodyStreamOf(res.body),
-    };
-  } catch (caught) {
-    error = caught instanceof Error ? caught : new Error(String(caught));
-  } finally {
-    clearTimeout(timer);
-  }
-  const durationMs = Date.now() - started;
-  const status = response?.status ?? 0;
-  const record = buildAttemptRecord(metrics, {
-    requestID,
-    model,
-    tier: "zen",
-    attempt: 1,
-    keyID: "kilo-anonymous",
-    channel: "anonymous",
-    anonymous: true,
-    proxyNode: "kilo",
-    status,
-    durationMs,
-    error,
-  });
-  return {
-    response,
-    error,
-    attempts: 1,
-    records: [record],
-    alias: "",
-    shaped: true,
-    upstreamProtocol: "chat",
-  };
 }
 
 export type { Logger, Metrics, UpstreamAttemptRecord };

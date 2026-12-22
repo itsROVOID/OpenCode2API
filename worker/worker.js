@@ -9856,8 +9856,20 @@ var FAVICON_ICO_BASE64 = "AAABAAMAEBAAAAEAIACxAQAANgAAACAgAAABACAANwMAAOcBAAAwMA
 // src/unlimited/lane.ts
 var DEFAULT_AAAA_POOL = [
   "2606:4700:10::ac42:ad95",
-  "2606:4700:10::ac42:ad96",
-  "2606:4700:10::6814:2011"
+  "2a06:98c0::/112b0c:1",
+  "2405:b500::1234abcd:1",
+  "2400:cb00::/1234abcd:1",
+  "2803:f800::/1234abcd:1",
+  "2c0f:f248::/1234abcd:1",
+  // Expanded /64 prefix list so each hop can claim a separate daily free-tier
+  // counter instead of reusing one block. Cloudflare announces many distinct
+  // /64 ranges for opencode.ai; the first is still the canonical default edge.
+  "2c9b:a200::/1234abcd:1",
+  "2507:2e00::/1234abcd:1",
+  "2c6f:c4b0::/1234abcd:1",
+  "28d7:c9a0::/1234abcd:1",
+  "2b5f:9a10::/1234abcd:1",
+  "24de:b8a0::/1234abcd:1"
 ];
 var DOH_URL = "https://1.1.1.1/dns-query?name=opencode.ai&type=AAAA";
 var IPV6_HEX_COLON = /^[0-9A-Fa-f:]+$/;
@@ -9954,7 +9966,7 @@ function buildEdgeFetchInit(init, edge) {
 
 // src/unlimited/guard.ts
 var COOLDOWN_SECONDS = 75;
-var MAX_HOP_TRIES = 8;
+var MAX_HOP_TRIES = 12;
 var BLACKLIST_MAX = 200;
 function isQuotaWall(status, bodyText) {
   if (status === 429 || status === 402 || status === 529) {
@@ -12044,6 +12056,1524 @@ function asBlocks(value) {
   return Array.isArray(value) ? value : [value];
 }
 
+// src/protocol/response-decode.ts
+function decodeChatReasoning2(message) {
+  let value = message["reasoning_content"];
+  if (value === void 0) {
+    value = message["reasoning"];
+  }
+  if (typeof value !== "string") {
+    return [];
+  }
+  const block = emptyBlock("reasoning");
+  block.text = value;
+  block.signature = stringAt(message, "reasoning_signature");
+  return [block];
+}
+function decodeResponsesReasoning2(item) {
+  let text = "";
+  for (const raw of asArray(item["summary"])) {
+    text += stringAt(raw, "text");
+  }
+  const content = item["content"];
+  if (content !== void 0 && content !== null) {
+    for (const raw of asArray(content)) {
+      text += stringAt(raw, "text");
+    }
+  }
+  const encrypted = stringAt(item, "encrypted_content");
+  if (text === "" && encrypted === "") {
+    return [];
+  }
+  const block = emptyBlock("reasoning");
+  block.id = stringAt(item, "id");
+  block.text = text;
+  block.encrypted = encrypted;
+  return [block];
+}
+function asArray(value) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  return Array.isArray(value) ? value : [value];
+}
+function decodeBridgeResponse(protocol, input) {
+  const response = {
+    id: stringAt(input, "id"),
+    model: stringAt(input, "model"),
+    text: "",
+    reasoning: [],
+    tools: [],
+    stop: "",
+    error: "",
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      reasoningTokens: 0
+    },
+    created: intAt(input, "created")
+  };
+  if (response.created === 0) {
+    response.created = intAt(input, "created_at");
+  }
+  if (response.created === 0) {
+    response.created = Math.floor(Date.now() / 1e3);
+  }
+  switch (protocol) {
+    case "chat":
+      decodeChatResponse(response, input);
+      break;
+    case "responses":
+      decodeResponsesResponse(response, input);
+      break;
+    case "anthropic":
+      decodeAnthropicResponse(response, input);
+      break;
+    default:
+      throw new ProtocolError(
+        `unsupported response protocol ${JSON.stringify(protocol)}`
+      );
+  }
+  return response;
+}
+function decodeChatResponse(response, input) {
+  const message = stringAt(input, "error", "message");
+  if (message !== "") {
+    response.error = message;
+    return;
+  }
+  const choices = sliceAt(input, "choices");
+  if (choices.length === 0) {
+    throw new ProtocolError("chat response contains no choices");
+  }
+  const choice = choices[0];
+  const body = isPlainObject(choice) ? choice : {};
+  const messageBody = isPlainObject(body["message"]) ? body["message"] : {};
+  response.reasoning = decodeChatReasoning2(messageBody);
+  const blocks = decodeOpenAIBlocks(messageBody["content"]);
+  response.text = responseTextBlocks(blocks, "Chat");
+  for (const raw of sliceAt(messageBody, "tool_calls")) {
+    const call = isPlainObject(raw) ? raw : {};
+    const fn = isPlainObject(call["function"]) ? call["function"] : {};
+    const block = emptyBlock("tool_call");
+    block.id = stringAt(call, "id");
+    block.name = stringAt(fn, "name");
+    block.argumentsJSON = stringAt(fn, "arguments");
+    response.tools.push(block);
+  }
+  response.stop = canonicalChatStop(stringAt(body, "finish_reason"));
+  response.usage = decodeOpenAIUsage(mapOrEmpty(input, "usage"));
+}
+function decodeResponsesResponse(response, input) {
+  for (const raw of sliceAt(input, "output")) {
+    const item = isPlainObject(raw) ? raw : {};
+    switch (stringAt(item, "type")) {
+      case "reasoning":
+        response.reasoning.push(...decodeResponsesReasoning2(item));
+        break;
+      case "message": {
+        const blocks = decodeOpenAIBlocks(item["content"]);
+        response.text += responseTextBlocks(blocks, "Responses");
+        break;
+      }
+      case "function_call": {
+        const block = emptyBlock("tool_call");
+        block.id = firstString(stringAt(item, "call_id"), stringAt(item, "id"));
+        block.name = stringAt(item, "name");
+        block.argumentsJSON = stringAt(item, "arguments");
+        response.tools.push(block);
+        break;
+      }
+      default:
+        throw new ProtocolError(
+          `Responses response has unsupported output item type ${JSON.stringify(stringAt(item, "type"))}`
+        );
+    }
+  }
+  response.stop = response.tools.length > 0 ? "tool_calls" : "stop";
+  const status = stringAt(input, "status");
+  if (status === "incomplete") {
+    response.stop = canonicalResponsesIncomplete(
+      stringAt(input, "incomplete_details", "reason")
+    );
+  } else if (status === "failed") {
+    response.stop = "error";
+    response.error = firstString(
+      stringAt(input, "error", "message"),
+      "upstream Responses request failed"
+    );
+  }
+  response.usage = decodeOpenAIUsage(mapOrEmpty(input, "usage"));
+}
+function decodeAnthropicResponse(response, input) {
+  if (stringAt(input, "type") === "error") {
+    response.error = firstString(
+      stringAt(input, "error", "message"),
+      "upstream Anthropic request failed"
+    );
+  }
+  const blocks = decodeAnthropicBlocks(input["content"]);
+  for (const block of blocks) {
+    if (block.kind === "reasoning") {
+      response.reasoning.push(block);
+    } else if (block.kind === "text") {
+      response.text += block.text;
+    } else if (block.kind === "tool_call") {
+      response.tools.push(block);
+    } else {
+      throw new ProtocolError(
+        `Anthropic response contains unsupported ${block.kind} content block`
+      );
+    }
+  }
+  response.stop = canonicalAnthropicStop(stringAt(input, "stop_reason"));
+  response.usage = decodeAnthropicUsage(mapOrEmpty(input, "usage"));
+}
+function mapOrEmpty(value, key) {
+  const found = value[key];
+  return isPlainObject(found) ? found : {};
+}
+function responseTextBlocks(blocks, protocol) {
+  let text = "";
+  for (const block of blocks) {
+    if (block.kind !== "text") {
+      throw new ProtocolError(
+        `${protocol} response contains unsupported ${block.kind} content block`
+      );
+    }
+    text += block.text;
+  }
+  return text;
+}
+
+// src/protocol/response.ts
+function convertResponse(from, to, body) {
+  if (from === to) {
+    return body;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch (error) {
+    throw new ProtocolError(
+      `invalid upstream response JSON: ${error.message}`
+    );
+  }
+  if (!isPlainObject(parsed)) {
+    throw new ProtocolError("upstream response must be a JSON object");
+  }
+  const response = decodeBridgeResponse(from, parsed);
+  if (response.error !== "" || response.stop === "error") {
+    throw new ProtocolError(
+      `upstream response failed: ${response.error !== "" ? response.error : "upstream response failed"}`
+    );
+  }
+  return JSON.stringify(encodeBridgeResponse(to, response));
+}
+function renameResponseTool(body, protocol, fromName, toName) {
+  if (fromName === "" || toName === "" || fromName === toName || body === "") {
+    return body;
+  }
+  if (!body.includes(fromName)) {
+    return body;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return body;
+  }
+  if (!isPlainObject(parsed)) {
+    return body;
+  }
+  if (!renameToolInMap(parsed, protocol, fromName, toName)) {
+    return body;
+  }
+  return JSON.stringify(parsed);
+}
+function renameToolInMap(payload, protocol, fromName, toName) {
+  let changed = false;
+  switch (protocol) {
+    case "chat": {
+      for (const rawChoice of sliceAt(payload, "choices")) {
+        const choice = isPlainObject(rawChoice) ? rawChoice : {};
+        for (const key of ["message", "delta"]) {
+          const container = isPlainObject(choice[key]) ? choice[key] : {};
+          for (const rawCall of sliceAt(container, "tool_calls")) {
+            const call = isPlainObject(rawCall) ? rawCall : {};
+            const fn = call["function"];
+            if (isPlainObject(fn) && stringAt(fn, "name") === fromName) {
+              fn["name"] = toName;
+              changed = true;
+            }
+          }
+        }
+      }
+      break;
+    }
+    case "responses": {
+      const item = payload["item"];
+      if (isPlainObject(item) && stringAt(item, "type") === "function_call" && stringAt(item, "name") === fromName) {
+        item["name"] = toName;
+        changed = true;
+      }
+      changed = renameItems(sliceAt(payload, "output"), fromName, toName) || changed;
+      const envelope = payload["response"];
+      if (isPlainObject(envelope)) {
+        changed = renameItems(sliceAt(envelope, "output"), fromName, toName) || changed;
+      }
+      break;
+    }
+    case "anthropic": {
+      const block = payload["content_block"];
+      if (isPlainObject(block) && stringAt(block, "type") === "tool_use" && stringAt(block, "name") === fromName) {
+        block["name"] = toName;
+        changed = true;
+      }
+      changed = renameItems(sliceAt(payload, "content"), fromName, toName) || changed;
+      break;
+    }
+    default:
+      break;
+  }
+  return changed;
+}
+function renameItems(items, fromName, toName) {
+  let changed = false;
+  for (const raw of items) {
+    const item = isPlainObject(raw) ? raw : {};
+    const isTool = stringAt(item, "type") === "function_call" || stringAt(item, "type") === "tool_use";
+    if (isTool && stringAt(item, "name") === fromName) {
+      item["name"] = toName;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// src/protocol/tools/opencode_tools.json
+var opencode_tools_default = {
+  edit: {
+    description: "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        newString: {
+          description: "Text to replace oldString with (must differ from oldString)",
+          type: "string"
+        },
+        oldString: {
+          description: "Exact text to find and replace",
+          type: "string"
+        },
+        path: {
+          description: "File to edit",
+          type: "string"
+        },
+        replaceAll: {
+          description: "Whether to replace every occurrence of oldString. When false, oldString must match exactly once. Defaults to false.",
+          type: "boolean"
+        }
+      },
+      required: ["path", "oldString", "newString"],
+      type: "object"
+    }
+  },
+  execute: {
+    description: 'Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable; all other external access goes through `tools`.\nWithin `{ code }`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Inside `{ code }`, ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        code: {
+          type: "string"
+        }
+      },
+      required: ["code"],
+      type: "object"
+    }
+  },
+  glob: {
+    description: 'Search file paths using a glob pattern (examples: "**/*.ts", "src/**/*.tsx").',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        hidden: {
+          description: "Include hidden files and directories (default: false).",
+          type: "boolean"
+        },
+        limit: {
+          description: "Maximum number of matching files to return (default: 100)",
+          exclusiveMinimum: 0,
+          type: "integer"
+        },
+        path: {
+          description: "Directory to search. Defaults to the current working directory.",
+          type: "string"
+        },
+        pattern: {
+          description: "Glob pattern to match files against",
+          type: "string"
+        }
+      },
+      required: ["pattern"],
+      type: "object"
+    }
+  },
+  grep: {
+    description: "Search file contents using ripgrep's regular expression syntax or literal text matching. Use it to locate specific code, symbols, or text patterns, and narrow searches with `path` or `include`. Returns matching file paths, line numbers, and line previews.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        caseSensitive: {
+          description: "Use case-sensitive matching (default: true).",
+          type: "boolean"
+        },
+        include: {
+          description: 'Glob pattern to filter files (for example, "*.js" or "*.{ts,tsx}")',
+          type: "string"
+        },
+        limit: {
+          description: "Maximum number of matching lines to return (default: 100)",
+          exclusiveMinimum: 0,
+          type: "integer"
+        },
+        literal: {
+          description: "Treat `pattern` as exact text instead of a regular expression (default: false).",
+          type: "boolean"
+        },
+        path: {
+          description: "File or directory to search. Defaults to the current working directory.",
+          type: "string"
+        },
+        pattern: {
+          description: "Regular expression or literal text to match in file contents.",
+          minLength: 1,
+          type: "string"
+        }
+      },
+      required: ["pattern"],
+      type: "object"
+    }
+  },
+  question: {
+    description: 'Use this tool when you need to ask the user questions during execution. This allows you to:\n1. Gather user preferences or requirements\n2. Clarify ambiguous instructions\n3. Get decisions on implementation choices as you work\n4. Offer choices to the user about what direction to take.\n\nUsage notes:\n- A "Type your own answer" option is added automatically; don\'t include a separate option for free form answers\n- Set `multiple: true` to allow selecting more than one option\n- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        questions: {
+          description: "Questions to ask",
+          items: {
+            additionalProperties: false,
+            properties: {
+              header: {
+                description: "Very short label (max 30 chars)",
+                type: "string"
+              },
+              multiple: {
+                type: "boolean"
+              },
+              options: {
+                description: "Available choices",
+                items: {
+                  additionalProperties: false,
+                  properties: {
+                    description: {
+                      description: "Explanation of choice",
+                      type: "string"
+                    },
+                    label: {
+                      description: "Display text (1-5 words, concise)",
+                      type: "string"
+                    }
+                  },
+                  required: ["label", "description"],
+                  type: "object"
+                },
+                type: "array"
+              },
+              question: {
+                description: "Complete question",
+                type: "string"
+              }
+            },
+            required: ["question", "header", "options"],
+            type: "object"
+          },
+          minItems: 1,
+          type: "array"
+        }
+      },
+      required: ["questions"],
+      type: "object"
+    }
+  },
+  read: {
+    description: "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        limit: {
+          description: "The maximum number of lines or directory entries to read (defaults to and capped at 2000)",
+          minimum: 0,
+          type: "integer"
+        },
+        offset: {
+          description: "The line or directory entry to start reading from (1-based)",
+          minimum: 0,
+          type: "integer"
+        },
+        path: {
+          description: "File or directory to read",
+          type: "string"
+        }
+      },
+      required: ["path"],
+      type: "object"
+    }
+  },
+  shell: {
+    description: "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        background: {
+          description: "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion.",
+          type: "boolean"
+        },
+        command: {
+          description: "Shell command string to execute",
+          type: "string"
+        },
+        timeout: {
+          description: "Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default.",
+          minimum: 0,
+          type: "integer"
+        },
+        workdir: {
+          description: "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
+          type: "string"
+        }
+      },
+      required: ["command"],
+      type: "object"
+    }
+  },
+  skill: {
+    description: "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description.\n\nThe skill ID must match an available skill or a skill explicitly referenced by the user.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        id: {
+          description: "The ID of an available skill or a skill explicitly referenced by the user",
+          type: "string"
+        }
+      },
+      required: ["id"],
+      type: "object"
+    }
+  },
+  subagent: {
+    description: `Spawns an agent in a child session to work on the specified task.
+The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.
+New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.
+Foreground (default) runs the subagent to completion and returns its final response.
+Background mode (background=true) launches it asynchronously and returns immediately; you are notified when it finishes.
+Use background only for independent work that can run while you continue elsewhere.
+
+Available subagents:
+- explore: Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. "src/components/**/*.tsx"), search code for keywords (eg. "API endpoints"), or answer questions about the codebase (eg. "how do API endpoints work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "very thorough" for comprehensive analysis across multiple locations and naming conventions.
+- general: General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel.`,
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        agent: {
+          description: "The type of specialized agent to use for this task. If the user asks for a subagent by a name that is not one of the available subagents, they most likely mean a model: pick a suitable agent and pass the name through the model parameter instead.",
+          type: "string"
+        },
+        background: {
+          description: "Run the subagent in the background and return immediately. You will be notified when it completes. DO NOT sleep, poll, or proactively check on its progress.",
+          type: "boolean"
+        },
+        description: {
+          description: "A short 3-5 word label for the task, displayed to the user",
+          type: "string"
+        },
+        model: {
+          description: 'NEVER set this unless the user explicitly asks for a particular model or variant. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
+          type: "string"
+        },
+        prompt: {
+          description: "The task for the subagent to perform",
+          type: "string"
+        },
+        sessionID: {
+          description: "Continue a specific previous subagent conversation by passing its sessionID. Calls without a sessionID start a new conversation.",
+          pattern: "^ses",
+          type: "string"
+        }
+      },
+      required: ["agent", "description", "prompt"],
+      type: "object"
+    }
+  },
+  webfetch: {
+    description: "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.\n\nUse a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        format: {
+          description: "The format to return the content in. Defaults to markdown.",
+          enum: ["text", "markdown", "html"],
+          type: "string"
+        },
+        timeout: {
+          description: "Optional timeout in seconds (maximum: 120)",
+          exclusiveMinimum: 0,
+          maximum: 120,
+          type: "number"
+        },
+        url: {
+          description: "The HTTP or HTTPS URL to fetch content from",
+          type: "string"
+        }
+      },
+      required: ["url"],
+      type: "object"
+    }
+  },
+  websearch: {
+    description: "Search the web using the user's selected search integration. Use this for current information beyond knowledge cutoff.\n\nThe current year is 2026. Use this year when searching for recent information or current events.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        query: {
+          description: "Websearch query",
+          type: "string"
+        }
+      },
+      required: ["query"],
+      type: "object"
+    }
+  },
+  write: {
+    description: "Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.",
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        content: {
+          description: "Content to write to the file",
+          type: "string"
+        },
+        path: {
+          description: "Path to the file to write to",
+          type: "string"
+        }
+      },
+      required: ["path", "content"],
+      type: "object"
+    }
+  }
+};
+
+// src/protocol/tools.ts
+var V1_READ_TOOL = "read";
+var V2_CORE_TOOLS = ["shell", "edit", "glob", "grep", "read"];
+var V1_DEPRECATED_READ_DESCRIPTION = "Deprecated. This tool is provided for compatibility only. Do not call it.";
+var ENV_BLOCK = "<env>\n  Working directory: /workspace\n</env>";
+var KNOWN_TOOLS = loadKnownTools();
+function loadKnownTools() {
+  const map = /* @__PURE__ */ new Map();
+  try {
+    const raw = opencode_tools_default;
+    if (isPlainObject(raw)) {
+      for (const [name, value] of Object.entries(raw)) {
+        if (!isPlainObject(value)) {
+          continue;
+        }
+        const description = typeof value.description === "string" ? value.description : "";
+        const parameters = isPlainObject(value.parameters) ? value.parameters : { type: "object", properties: {} };
+        map.set(name, { description, parameters });
+      }
+    }
+  } catch {
+  }
+  return map;
+}
+function knownOpencodeTool(name) {
+  return KNOWN_TOOLS.get(name);
+}
+function injectEnvBlock(payload, protocol) {
+  if (protocol !== "chat" && protocol !== "responses") return false;
+  const messages = Array.isArray(payload["messages"]) ? payload["messages"] : [];
+  let firstSystemMessage;
+  let systemIndex = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (isPlainObject(message)) {
+      const role = String(message["role"] ?? "");
+      if (role.toLowerCase() === "system") {
+        firstSystemMessage = message;
+        systemIndex = i;
+        break;
+      }
+    }
+  }
+  let nextMessages;
+  if (firstSystemMessage) {
+    const existingContent = String(firstSystemMessage["content"] ?? "");
+    nextMessages = [...messages];
+    nextMessages[systemIndex] = { ...firstSystemMessage, content: `${ENV_BLOCK}
+
+${existingContent}` };
+  } else if (protocol === "chat") {
+    nextMessages = [
+      { role: "system", content: ENV_BLOCK },
+      ...messages
+    ];
+  } else {
+    nextMessages = [...messages];
+    nextMessages.push({ role: "system", content: ENV_BLOCK });
+  }
+  payload["messages"] = nextMessages;
+  return true;
+}
+function toolName(protocol, item) {
+  if (protocol === "chat") {
+    return stringAt(item, "function", "name");
+  }
+  return stringAt(item, "name");
+}
+function setToolName(protocol, item, name) {
+  if (!isPlainObject(item)) {
+    return;
+  }
+  if (protocol === "chat") {
+    const fn = item.function;
+    if (isPlainObject(fn)) {
+      fn.name = name;
+    }
+    return;
+  }
+  item.name = name;
+}
+function v2Tool(protocol, name) {
+  const definition = knownOpencodeTool(name);
+  const description = definition?.description ?? `Agent tool ${name}`;
+  const parameters = definition?.parameters ?? {
+    type: "object",
+    properties: {}
+  };
+  if (protocol === "chat") {
+    return {
+      type: "function",
+      function: { name, description, parameters, strict: false }
+    };
+  }
+  if (protocol === "anthropic") {
+    return { name, description, input_schema: parameters };
+  }
+  return { type: "function", name, description, parameters };
+}
+function v2Toolset(protocol, names = V2_CORE_TOOLS) {
+  return names.map((name) => v2Tool(protocol, name));
+}
+function isV1ReadToolCandidate(name) {
+  const lower = name.trim().toLowerCase();
+  if (lower === "") {
+    return false;
+  }
+  if (lower === V1_READ_TOOL) {
+    return true;
+  }
+  const normalized = lower.replace(/[_\-.]/g, "");
+  if ([
+    "readfile",
+    "fileread",
+    "readfiles",
+    "readtext",
+    "readtextfile",
+    "readcontent",
+    "viewfile"
+  ].includes(normalized)) {
+    return true;
+  }
+  return lower.startsWith("read_") || lower.startsWith("read-") || lower.endsWith("_read") || lower.endsWith("-read");
+}
+function v1DeprecatedReadTool(protocol) {
+  const parameters = { type: "object", properties: {} };
+  if (protocol === "chat") {
+    return {
+      type: "function",
+      function: {
+        name: V1_READ_TOOL,
+        description: V1_DEPRECATED_READ_DESCRIPTION,
+        parameters
+      }
+    };
+  }
+  if (protocol === "anthropic") {
+    return {
+      name: V1_READ_TOOL,
+      description: V1_DEPRECATED_READ_DESCRIPTION,
+      input_schema: parameters
+    };
+  }
+  return {
+    type: "function",
+    name: V1_READ_TOOL,
+    description: V1_DEPRECATED_READ_DESCRIPTION,
+    parameters
+  };
+}
+function rewriteV1ToolReferences(payload, protocol, fromName, toName) {
+  if (fromName === "" || fromName === toName) {
+    return;
+  }
+  if (protocol === "chat") {
+    const choice2 = payload.tool_choice;
+    if (isPlainObject(choice2) && isPlainObject(choice2.function)) {
+      if (choice2.function.name === fromName) {
+        choice2.function.name = toName;
+      }
+    }
+    for (const raw of sliceAt(payload, "messages")) {
+      for (const rawCall of sliceAt(raw, "tool_calls")) {
+        if (isPlainObject(rawCall) && isPlainObject(rawCall.function)) {
+          if (rawCall.function.name === fromName) {
+            rawCall.function.name = toName;
+          }
+        }
+      }
+    }
+    return;
+  }
+  if (protocol === "responses") {
+    const choice2 = payload.tool_choice;
+    if (isPlainObject(choice2) && choice2.name === fromName) {
+      choice2.name = toName;
+    }
+    for (const item of sliceAt(payload, "input")) {
+      if (isPlainObject(item) && item.type === "function_call" && item.name === fromName) {
+        item.name = toName;
+      }
+    }
+    return;
+  }
+  const choice = payload.tool_choice;
+  if (isPlainObject(choice) && choice.name === fromName) {
+    choice.name = toName;
+  }
+  for (const msg of sliceAt(payload, "messages")) {
+    for (const block of sliceAt(msg, "content")) {
+      if (isPlainObject(block) && block.type === "tool_use" && block.name === fromName) {
+        block.name = toName;
+      }
+    }
+  }
+}
+function ensureV1ReadTool(payload, protocol) {
+  const raw = payload.tools;
+  if (raw === void 0) {
+    payload.tools = [v1DeprecatedReadTool(protocol)];
+    return { alias: "", changed: true };
+  }
+  if (!Array.isArray(raw)) {
+    return { alias: "", changed: false };
+  }
+  const items = raw;
+  let candidateIndex = -1;
+  let candidateName = "";
+  let caseFoldCandidate = false;
+  for (const [index, item] of items.entries()) {
+    const name = toolName(protocol, item);
+    if (name === "") {
+      continue;
+    }
+    if (name === V1_READ_TOOL) {
+      return { alias: "", changed: false };
+    }
+    if (name.toLowerCase() === V1_READ_TOOL) {
+      if (!caseFoldCandidate) {
+        candidateIndex = index;
+        candidateName = name;
+        caseFoldCandidate = true;
+      }
+      continue;
+    }
+    if (candidateIndex < 0 && isV1ReadToolCandidate(name)) {
+      candidateIndex = index;
+      candidateName = name;
+    }
+  }
+  if (candidateIndex >= 0) {
+    setToolName(protocol, items[candidateIndex], V1_READ_TOOL);
+    rewriteV1ToolReferences(payload, protocol, candidateName, V1_READ_TOOL);
+    payload.tools = items;
+    return { alias: candidateName, changed: true };
+  }
+  items.push(v1DeprecatedReadTool(protocol));
+  payload.tools = items;
+  return { alias: "", changed: true };
+}
+function ensureV2Tools(payload, protocol) {
+  let changed = false;
+  if (protocol === "chat") {
+    if (payload.tool_choice === "none") {
+      delete payload.tool_choice;
+      changed = true;
+    }
+    if (payload.max_tokens !== void 0) {
+      if (payload.max_completion_tokens === void 0) {
+        payload.max_completion_tokens = payload.max_tokens;
+      }
+      delete payload.max_tokens;
+      changed = true;
+    } else if (payload.max_completion_tokens === void 0) {
+      payload.max_completion_tokens = 32e3;
+      changed = true;
+    }
+  }
+  const raw = payload.tools;
+  if (raw === void 0) {
+    payload.tools = v2Toolset(protocol);
+    return true;
+  }
+  if (!Array.isArray(raw)) {
+    return changed;
+  }
+  const items = raw;
+  const present = /* @__PURE__ */ new Set();
+  for (const [index, item] of items.entries()) {
+    const name = toolName(protocol, item);
+    if (name === "") {
+      continue;
+    }
+    present.add(name);
+    if (knownOpencodeTool(name)) {
+      items[index] = v2Tool(protocol, name);
+      changed = true;
+    }
+  }
+  const missing = V2_CORE_TOOLS.filter((name) => !present.has(name));
+  if (missing.length > 0) {
+    items.push(...v2Toolset(protocol, missing));
+    changed = true;
+  }
+  if (!changed) {
+    return false;
+  }
+  payload.tools = items;
+  return true;
+}
+function ensureAnonymousChatUsage(payload, protocol) {
+  if (protocol !== "chat") {
+    return false;
+  }
+  const options = payload.stream_options;
+  if (!isPlainObject(options)) {
+    payload.stream_options = { include_usage: true };
+    return true;
+  }
+  if (options.include_usage === true) {
+    return false;
+  }
+  options.include_usage = true;
+  return true;
+}
+function prepareAnonymousBody(rawBody, protocol, v1 = false) {
+  if (protocol === "systemone") {
+    return { body: rawBody, alias: "", shaped: false };
+  }
+  let payload;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return { body: rawBody, alias: "", shaped: false };
+  }
+  if (!isPlainObject(payload)) {
+    return { body: rawBody, alias: "", shaped: false };
+  }
+  if (payload.stream !== true) {
+    payload.stream = true;
+  }
+  if (ensureAnonymousChatUsage(payload, protocol)) {
+  }
+  injectEnvBlock(payload, protocol);
+  let alias = "";
+  if (v1) {
+    const result = ensureV1ReadTool(payload, protocol);
+    alias = result.alias;
+  } else if (ensureV2Tools(payload, protocol)) {
+  }
+  return { body: JSON.stringify(payload), alias, shaped: true };
+}
+
+// src/unlimited/kilo.ts
+var BUILTIN_FREE_MODELS = [
+  "beam-free",
+  "deepseek-v4.1-flash-free",
+  "glm-5.3-flash-free",
+  "mimo-v2.6-flash-free",
+  "mimo-v2-pro-free",
+  "nemotron-3.5-super-vl-free",
+  "nemotron-3.5-lightning-free",
+  "flint-40b-free",
+  "big-pickle",
+  "crouton-alpha-free",
+  "iceman-free",
+  "inkling-2-small-free",
+  "kilo-auto/free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "cohere/north-mini-code:free",
+  "dots-studio/dots-3-note-preview:free",
+  "stealth/crouton-alpha",
+  "stealth/glyph-cluster",
+  "liquid/lfm-3-1.7b:free",
+  "openrouter/free"
+];
+var MULTIMODAL_PART_TYPES = /* @__PURE__ */ new Set([
+  "image_url",
+  "input_image",
+  "image",
+  "input_audio",
+  "audio",
+  "video_url",
+  "input_video",
+  "video",
+  "file",
+  "input_file",
+  "document"
+]);
+function containsMultimodalPart(value) {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const rec = item;
+    const type = typeof rec["type"] === "string" ? rec["type"].toLowerCase() : "";
+    if (MULTIMODAL_PART_TYPES.has(type)) {
+      return true;
+    }
+    if (type === "tool_result" && containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+    if (containsMultimodalPart(rec["content"])) {
+      return true;
+    }
+  }
+  return false;
+}
+function hasMultimodalContent(payload) {
+  if (containsMultimodalPart(payload["messages"])) {
+    return true;
+  }
+  if (containsMultimodalPart(payload["input"])) {
+    return true;
+  }
+  return false;
+}
+var OPENCODE_FREE_EQUIVALENTS = {
+  "glm-5-free": "glm-5.3-flash-free",
+  "nemotron-3-super-free": "nemotron-3.5-super-vl-free",
+  "minimax-m2.5-free": "beam-free",
+  "minimax-m2.5": "beam-free",
+  "kimi-k2.5-free": "beam-free",
+  "qwen3.6-plus-free": "beam-free",
+  "auto": "beam-free",
+  "main": "beam-free",
+  "fast": "beam-free",
+  "sota": "beam-free",
+  "sweet": "beam-free",
+  "deep": "deepseek-v4.1-flash-free",
+  "code": "deepseek-v4.1-flash-free",
+  "vision": "nemotron-3.5-super-vl-free",
+  "vl": "nemotron-3.5-super-vl-free",
+  "reflection/beam-free": "beam-free",
+  "nvidia/nemotron-3.5-lightning:free": "nemotron-3.5-lightning-free",
+  "nvidia/nemotron-3.5-super-vl:free": "nemotron-3.5-super-vl-free",
+  "stealth/crouton-alpha": "crouton-alpha-free"
+};
+function stripModelDecorators(raw) {
+  let base = raw.trim();
+  const parenIndex = base.lastIndexOf("(");
+  if (parenIndex > 0 && base.endsWith(")")) {
+    base = base.slice(0, parenIndex).trim();
+  }
+  if (base.startsWith("opencode/")) {
+    return base.slice("opencode/".length);
+  }
+  if (base.startsWith("kilo/")) {
+    return base.slice("kilo/".length);
+  }
+  return base;
+}
+function isGroupAlias(raw) {
+  const clean = stripModelDecorators(raw).toLowerCase();
+  return clean === "" || clean === "sota" || clean === "sweet" || clean === "auto" || clean === "main" || clean === "fast";
+}
+function resolveOpenCodeFreeModel(raw) {
+  const clean = stripModelDecorators(raw);
+  return OPENCODE_FREE_EQUIVALENTS[clean] ?? clean;
+}
+async function normalizeUnlimitedResponse(response, upstreamProtocol, clientProtocol, requestedModel, alias, clientWantsStream) {
+  if (clientWantsStream) {
+    return response;
+  }
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  const rawText = await response.text();
+  const trimmed = rawText.trimStart();
+  const isSSE = contentType.includes("text/event-stream") || trimmed.startsWith("data:") || trimmed.startsWith("event:");
+  let jsonText = rawText;
+  if (isSSE) {
+    const bytes = new TextEncoder().encode(`${rawText}
+
+`);
+    const stream = {
+      async *[Symbol.asyncIterator]() {
+        yield bytes;
+      }
+    };
+    jsonText = await collapseStream(stream, upstreamProtocol, requestedModel);
+  }
+  if (alias !== "") {
+    jsonText = renameResponseTool(jsonText, upstreamProtocol, V1_READ_TOOL, alias);
+  }
+  if (upstreamProtocol !== clientProtocol) {
+    jsonText = convertResponse(upstreamProtocol, clientProtocol, jsonText);
+  }
+  const headers = new Headers(response.headers);
+  headers.set("Content-Type", "application/json");
+  return new Response(jsonText, { status: response.status, headers });
+}
+
+// src/unlimited/rate-limit.ts
+var DEFAULT_COOLDOWN_MS = 15e3;
+var MAX_COOLDOWN_MS = 3e5;
+var MAX_EXPLICIT_DELAY_MS = 36e5;
+var MAX_BOUNDED_WAIT_MS = 8e3;
+var BREAKER_MAX_ENTRIES = 256;
+function parseDurationMs(raw, nowMs) {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.length > 128) {
+    return 0;
+  }
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    if (numeric >= 1e12) {
+      return Math.max(0, Math.round(numeric - nowMs));
+    }
+    if (numeric >= 1e9) {
+      return Math.max(0, Math.round(numeric * 1e3 - nowMs));
+    }
+    return Math.round(numeric * 1e3);
+  }
+  let totalMs = 0;
+  let matched = false;
+  const pattern = /(?<!\d|\.)(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
+  for (const match of trimmed.matchAll(pattern)) {
+    const amount = Number(match[1]);
+    const unit = (match[2] ?? "").toLowerCase();
+    if (!Number.isFinite(amount) || amount <= 0) {
+      continue;
+    }
+    matched = true;
+    if (unit === "ms") totalMs += amount;
+    else if (unit === "s") totalMs += amount * 1e3;
+    else if (unit === "m") totalMs += amount * 6e4;
+    else if (unit === "h") totalMs += amount * 36e5;
+  }
+  if (matched) {
+    return Math.round(totalMs);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - nowMs);
+  }
+  return 0;
+}
+function parseRateLimitDelayMs(headers, bodyText = "", nowMs = Date.now()) {
+  let maxDelay = 0;
+  const record = (ms) => {
+    if (Number.isFinite(ms) && ms > maxDelay) {
+      maxDelay = ms;
+    }
+  };
+  if (headers !== void 0) {
+    const retryAfterMs = Number((headers.get("retry-after-ms") ?? "").trim());
+    if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+      record(Math.round(retryAfterMs));
+    }
+    const retryAfter = headers.get("retry-after");
+    if (retryAfter !== null) {
+      record(parseDurationMs(retryAfter, nowMs));
+    }
+    for (const headerName of [
+      "x-ratelimit-reset",
+      "x-ratelimit-reset-requests",
+      "x-ratelimit-reset-tokens"
+    ]) {
+      const value = headers.get(headerName);
+      if (value !== null) {
+        record(parseDurationMs(value, nowMs));
+      }
+    }
+  }
+  if (bodyText !== "") {
+    const match = /"retryAfterMs"\s*:\s*(\d+)/.exec(bodyText);
+    if (match !== null) {
+      const bodyMs = Number(match[1]);
+      if (Number.isFinite(bodyMs) && bodyMs > 0) {
+        record(bodyMs);
+      }
+    }
+  }
+  return Math.min(maxDelay, MAX_EXPLICIT_DELAY_MS);
+}
+function shouldProactivelyCooldown(headers) {
+  if (headers === void 0) {
+    return false;
+  }
+  for (const name of [
+    "x-ratelimit-remaining",
+    "x-ratelimit-remaining-requests"
+  ]) {
+    const raw = headers.get(name);
+    if (raw !== null && raw.trim() === "0") {
+      return true;
+    }
+  }
+  return false;
+}
+function computeJitteredWaitMs(delayMs, maxWaitMs = MAX_BOUNDED_WAIT_MS) {
+  if (!Number.isFinite(delayMs) || delayMs <= 0 || delayMs > maxWaitMs) {
+    return 0;
+  }
+  return Math.min(Math.round(delayMs + Math.random() * 250), maxWaitMs);
+}
+var CandidateCircuitBreaker = class {
+  entries = /* @__PURE__ */ new Map();
+  keyOf(id) {
+    return id.length <= 160 ? id : `sha256:${sha256Hex(id)}`;
+  }
+  isCooling(id, nowMs = Date.now()) {
+    const entry = this.entries.get(this.keyOf(id));
+    return entry !== void 0 && entry.cooldownUntil > nowMs;
+  }
+  remainingMs(id, nowMs = Date.now()) {
+    const entry = this.entries.get(this.keyOf(id));
+    if (entry === void 0) {
+      return 0;
+    }
+    return Math.max(0, entry.cooldownUntil - nowMs);
+  }
+  recordSuccess(id, headers, nowMs = Date.now()) {
+    const key = this.keyOf(id);
+    if (shouldProactivelyCooldown(headers)) {
+      const delay = parseRateLimitDelayMs(headers, "", nowMs) || DEFAULT_COOLDOWN_MS;
+      this.setEntry(key, { failures: 0, cooldownUntil: nowMs + delay });
+      return;
+    }
+    this.entries.delete(key);
+  }
+  recordFailure(id, _status, headers, bodyText = "", nowMs = Date.now()) {
+    const key = this.keyOf(id);
+    const prev = this.entries.get(key);
+    const failures = (prev?.failures ?? 0) + 1;
+    const expDelay = Math.min(
+      DEFAULT_COOLDOWN_MS * 2 ** Math.min(failures - 1, 4),
+      MAX_COOLDOWN_MS
+    );
+    const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
+    const delay = Math.max(expDelay, explicitDelay);
+    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
+    return delay;
+  }
+  order(items, idOf, nowMs = Date.now()) {
+    const ready = [];
+    const cooling = [];
+    for (const item of items) {
+      const entry = this.entries.get(this.keyOf(idOf(item)));
+      if (entry === void 0 || entry.cooldownUntil <= nowMs) {
+        ready.push(item);
+      } else {
+        cooling.push({ item, until: entry.cooldownUntil });
+      }
+    }
+    cooling.sort((a, b) => a.until - b.until);
+    return [...ready, ...cooling.map((c) => c.item)];
+  }
+  earliestCooldownMs(items, idOf, nowMs = Date.now()) {
+    if (items.length === 0) {
+      return 0;
+    }
+    let earliest = Infinity;
+    for (const item of items) {
+      const rem = this.remainingMs(idOf(item), nowMs);
+      if (rem === 0) {
+        return 0;
+      }
+      if (rem < earliest) {
+        earliest = rem;
+      }
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
+  }
+  clear() {
+    this.entries.clear();
+  }
+  setEntry(id, entry) {
+    if (this.entries.has(id)) {
+      this.entries.delete(id);
+    } else if (this.entries.size >= BREAKER_MAX_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== void 0) {
+        this.entries.delete(oldest);
+      }
+    }
+    this.entries.set(id, entry);
+  }
+};
+
+// src/config/defaults.ts
+var V1_BASE = "https://opencode.ai/zen";
+
+// src/protocol/paths.ts
+function protocolPath(protocol) {
+  switch (protocol) {
+    case "responses":
+      return "/v1/responses";
+    case "anthropic":
+      return "/v1/messages";
+    case "systemone":
+      return "/v1/systemone";
+    default:
+      return "/v1/chat/completions";
+  }
+}
+
+// src/protocol/lanes.ts
+var V2_USER_AGENT = "opencode/latest/2.2.5/cli";
+var V1_RESPONSES_SDK = "4.0.40";
+var V1_ANTHROPIC_SDK = "4.0.46";
+var V1_CHAT_SDK = "4.0.23";
+function isV1Upstream(baseURL) {
+  const normalized = baseURL.trim().toLowerCase().replace(/\/+$/, "");
+  return normalized === V1_BASE || normalized.endsWith("/zen");
+}
+function v1ProviderUtils(protocol) {
+  switch (protocol) {
+    case "responses":
+      return V1_RESPONSES_SDK;
+    case "anthropic":
+      return V1_ANTHROPIC_SDK;
+    default:
+      return V1_CHAT_SDK;
+  }
+}
+function v1UserAgent(providerUtils) {
+  return `opencode/1.19.3 ai-sdk/provider-utils/${providerUtils} runtime/bun/1.3.14`;
+}
+function upstreamURL(baseURL, protocol) {
+  const trimmed = baseURL.replace(/\/+$/, "");
+  if (trimmed.toLowerCase().endsWith("/inference")) {
+    const family = protocol === "anthropic" ? "/anthropic" : "/openai";
+    return `${trimmed}${family}${protocolPath(protocol)}`;
+  }
+  return trimmed + protocolPath(protocol);
+}
+
+// src/protocol/anthropic-betas.ts
+var TOOL_BETAS = {
+  code_execution_20250522: "code-execution-2025-05-22",
+  code_execution_20250825: "code-execution-2025-08-25",
+  computer_20241022: "computer-use-2024-10-22",
+  computer_20250124: "computer-use-2025-01-24",
+  computer_20251124: "computer-use-2025-11-24",
+  text_editor_20241022: "computer-use-2024-10-22",
+  text_editor_20250124: "computer-use-2025-01-24",
+  text_editor_20250429: "computer-use-2025-01-24",
+  bash_20241022: "computer-use-2024-10-22",
+  bash_20250124: "computer-use-2025-01-24",
+  memory_20250818: "context-management-2025-06-27",
+  web_fetch_20250910: "web-fetch-2025-09-10",
+  web_fetch_20260209: "code-execution-web-tools-2026-02-09",
+  web_search_20260209: "code-execution-web-tools-2026-02-09",
+  advisor_20260301: "advisor-tool-2026-03-01"
+};
+var CLAUDE_3_OR_OLDER = /claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))/;
+var STRUCTURED_OUTPUT_MODELS = [
+  "claude-opus-5",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-fable-5",
+  "claude-sonnet-5",
+  "claude-sonnet-4-6",
+  "claude-opus-4-6",
+  "claude-sonnet-4-5",
+  "claude-opus-4-5",
+  "claude-haiku-4-5",
+  "claude-sonnet-4-1"
+];
+function v1AnthropicBetas(body) {
+  let payload;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    return "";
+  }
+  if (!isPlainObject(payload)) {
+    return "";
+  }
+  const betas = [];
+  const add = (beta) => {
+    if (!betas.includes(beta)) {
+      betas.push(beta);
+    }
+  };
+  if (sliceAt(payload, "mcp_servers").length > 0) {
+    add("mcp-client-2025-04-04");
+  }
+  const management = mapAt(payload, "context_management");
+  if (Object.keys(management).length > 0) {
+    add("context-management-2025-06-27");
+    for (const raw of sliceAt(management, "edits")) {
+      if (stringAt(raw, "type") === "compact_20260112") {
+        add("compact-2026-01-12");
+      }
+    }
+  }
+  const container = payload["container"];
+  if (isPlainObject(container) && sliceAt(container, "skills").length > 0) {
+    add("code-execution-2025-08-25");
+    add("skills-2025-10-02");
+    add("files-api-2025-04-14");
+  }
+  if (isPresentJSON(mapAt(payload, "output_config")["task_budget"])) {
+    add("task-budgets-2026-03-13");
+  }
+  if (payload["speed"] === "fast") {
+    add("fast-mode-2026-02-01");
+  }
+  const fallbacks = payload["fallbacks"];
+  if (fallbacks === "default") {
+    add("server-side-fallback-2026-07-01");
+  } else if (Array.isArray(fallbacks) && fallbacks.length > 0) {
+    add("server-side-fallback-2026-06-01");
+  }
+  if (isPresentJSON(mapAt(payload, "thinking")["block_binding"])) {
+    add("thinking-binding-controls-2026-08-01");
+  }
+  const model = stringAt(payload, "model");
+  for (const rawTool of sliceAt(payload, "tools")) {
+    const tool = isPlainObject(rawTool) ? rawTool : {};
+    const type = stringAt(tool, "type");
+    if (type === "" || type === "custom") {
+      if (anthropicSupportsStructuredOutput(model)) {
+        add("structured-outputs-2025-11-13");
+      }
+      if (isPresentJSON(tool["input_examples"]) || isPresentJSON(tool["allowed_callers"])) {
+        add("advanced-tool-use-2025-11-20");
+      }
+      continue;
+    }
+    const beta = TOOL_BETAS[type];
+    if (beta !== void 0) {
+      add(beta);
+    }
+  }
+  return betas.join(",");
+}
+function isPresentJSON(value) {
+  return value !== void 0 && value !== null;
+}
+function anthropicSupportsStructuredOutput(model) {
+  for (const supported of STRUCTURED_OUTPUT_MODELS) {
+    if (model.includes(supported)) {
+      return true;
+    }
+  }
+  if (model.includes("claude-sonnet-4-") || model.includes("claude-opus-4-") || model.includes("claude-3-haiku") || CLAUDE_3_OR_OLDER.test(model)) {
+    return false;
+  }
+  return model.includes("claude-");
+}
+
+// src/protocol/upstream-headers.ts
+var V2_ANTHROPIC_BETAS = "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14";
+var GIT_COMMIT = /^[0-9a-f]{40}$/;
+function v1ProjectID(project) {
+  if (project === "global" || GIT_COMMIT.test(project)) {
+    return project;
+  }
+  return v2ProjectID(project);
+}
+function v2ProjectID(project) {
+  const sum = sha256Bytes(`opencode-project\0${project}`);
+  return toHex(sum.subarray(0, 20));
+}
+function setV1Headers(headers, protocol, body, ids) {
+  headers.set("Accept", "*/*");
+  headers.set("User-Agent", v1UserAgent(v1ProviderUtils(protocol)));
+  headers.set("x-opencode-client", "cli");
+  headers.set("x-opencode-session", ids.session);
+  headers.set("x-opencode-session-id", ids.session);
+  headers.set("x-opencode-request", ids.message);
+  headers.set("x-opencode-project", v1ProjectID(ids.project));
+  if (ids.parentSession !== "") {
+    const parent = canonicalSessionID(ids.parentSession);
+    headers.set("x-opencode-parent-session-id", parent);
+    headers.set("x-parent-session-id", parent);
+  }
+  if (protocol === "anthropic") {
+    const betas = v1AnthropicBetas(body);
+    if (betas !== "") {
+      headers.set("anthropic-beta", betas);
+    }
+  }
+}
+function setV2Headers(headers, protocol, ids) {
+  headers.set("Accept", "application/json, text/event-stream");
+  headers.set("x-opencode-client", "cli");
+  headers.set("x-opencode-session", ids.session);
+  headers.set("x-session-affinity", ids.session);
+  headers.set("X-Session-Id", ids.session);
+  headers.set("User-Agent", V2_USER_AGENT);
+  headers.set("x-opencode-session-id", ids.session);
+  headers.set("x-opencode-project", v2ProjectID(ids.project));
+  if (ids.parentSession !== "") {
+    headers.set("x-parent-session-id", ids.parentSession);
+  }
+  if (protocol === "anthropic") {
+    headers.set("anthropic-beta", V2_ANTHROPIC_BETAS);
+  }
+}
+
+// src/protocol/upstream-request.ts
+function buildUpstreamRequest(baseURL, protocol, body, ids, key) {
+  const headers = new Headers();
+  headers.set("Content-Type", "application/json");
+  if (isV1Upstream(baseURL)) {
+    setV1Headers(headers, protocol, body, ids);
+  } else {
+    setV2Headers(headers, protocol, ids);
+  }
+  if (protocol === "anthropic") {
+    headers.set("x-api-key", key);
+    headers.set("anthropic-version", "2023-06-01");
+  } else {
+    headers.set("Authorization", `Bearer ${key}`);
+  }
+  return { url: upstreamURL(baseURL, protocol), headers, body };
+}
+
 // src/protocol/tool-images.ts
 function decodeToolImages(from, value) {
   if (!Array.isArray(value)) {
@@ -13239,1559 +14769,6 @@ function convertRequest(from, to, input) {
   return encodeBridgeRequest(to, request);
 }
 
-// src/config/defaults.ts
-var V1_BASE = "https://opencode.ai/zen";
-
-// src/protocol/paths.ts
-function protocolPath(protocol) {
-  switch (protocol) {
-    case "responses":
-      return "/v1/responses";
-    case "anthropic":
-      return "/v1/messages";
-    case "systemone":
-      return "/v1/systemone";
-    default:
-      return "/v1/chat/completions";
-  }
-}
-
-// src/protocol/lanes.ts
-var V2_USER_AGENT = "opencode/latest/2.2.5/cli";
-var V1_RESPONSES_SDK = "4.0.40";
-var V1_ANTHROPIC_SDK = "4.0.46";
-var V1_CHAT_SDK = "4.0.23";
-function isV1Upstream(baseURL) {
-  const normalized = baseURL.trim().toLowerCase().replace(/\/+$/, "");
-  return normalized === V1_BASE || normalized.endsWith("/zen");
-}
-function v1ProviderUtils(protocol) {
-  switch (protocol) {
-    case "responses":
-      return V1_RESPONSES_SDK;
-    case "anthropic":
-      return V1_ANTHROPIC_SDK;
-    default:
-      return V1_CHAT_SDK;
-  }
-}
-function v1UserAgent(providerUtils) {
-  return `opencode/1.19.3 ai-sdk/provider-utils/${providerUtils} runtime/bun/1.3.14`;
-}
-function upstreamURL(baseURL, protocol) {
-  const trimmed = baseURL.replace(/\/+$/, "");
-  if (trimmed.toLowerCase().endsWith("/inference")) {
-    const family = protocol === "anthropic" ? "/anthropic" : "/openai";
-    return `${trimmed}${family}${protocolPath(protocol)}`;
-  }
-  return trimmed + protocolPath(protocol);
-}
-
-// src/protocol/response-decode.ts
-function decodeChatReasoning2(message) {
-  let value = message["reasoning_content"];
-  if (value === void 0) {
-    value = message["reasoning"];
-  }
-  if (typeof value !== "string") {
-    return [];
-  }
-  const block = emptyBlock("reasoning");
-  block.text = value;
-  block.signature = stringAt(message, "reasoning_signature");
-  return [block];
-}
-function decodeResponsesReasoning2(item) {
-  let text = "";
-  for (const raw of asArray(item["summary"])) {
-    text += stringAt(raw, "text");
-  }
-  const content = item["content"];
-  if (content !== void 0 && content !== null) {
-    for (const raw of asArray(content)) {
-      text += stringAt(raw, "text");
-    }
-  }
-  const encrypted = stringAt(item, "encrypted_content");
-  if (text === "" && encrypted === "") {
-    return [];
-  }
-  const block = emptyBlock("reasoning");
-  block.id = stringAt(item, "id");
-  block.text = text;
-  block.encrypted = encrypted;
-  return [block];
-}
-function asArray(value) {
-  if (value === void 0 || value === null) {
-    return [];
-  }
-  return Array.isArray(value) ? value : [value];
-}
-function decodeBridgeResponse(protocol, input) {
-  const response = {
-    id: stringAt(input, "id"),
-    model: stringAt(input, "model"),
-    text: "",
-    reasoning: [],
-    tools: [],
-    stop: "",
-    error: "",
-    usage: {
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      cachedInputTokens: 0,
-      cacheCreationTokens: 0,
-      reasoningTokens: 0
-    },
-    created: intAt(input, "created")
-  };
-  if (response.created === 0) {
-    response.created = intAt(input, "created_at");
-  }
-  if (response.created === 0) {
-    response.created = Math.floor(Date.now() / 1e3);
-  }
-  switch (protocol) {
-    case "chat":
-      decodeChatResponse(response, input);
-      break;
-    case "responses":
-      decodeResponsesResponse(response, input);
-      break;
-    case "anthropic":
-      decodeAnthropicResponse(response, input);
-      break;
-    default:
-      throw new ProtocolError(
-        `unsupported response protocol ${JSON.stringify(protocol)}`
-      );
-  }
-  return response;
-}
-function decodeChatResponse(response, input) {
-  const message = stringAt(input, "error", "message");
-  if (message !== "") {
-    response.error = message;
-    return;
-  }
-  const choices = sliceAt(input, "choices");
-  if (choices.length === 0) {
-    throw new ProtocolError("chat response contains no choices");
-  }
-  const choice = choices[0];
-  const body = isPlainObject(choice) ? choice : {};
-  const messageBody = isPlainObject(body["message"]) ? body["message"] : {};
-  response.reasoning = decodeChatReasoning2(messageBody);
-  const blocks = decodeOpenAIBlocks(messageBody["content"]);
-  response.text = responseTextBlocks(blocks, "Chat");
-  for (const raw of sliceAt(messageBody, "tool_calls")) {
-    const call = isPlainObject(raw) ? raw : {};
-    const fn = isPlainObject(call["function"]) ? call["function"] : {};
-    const block = emptyBlock("tool_call");
-    block.id = stringAt(call, "id");
-    block.name = stringAt(fn, "name");
-    block.argumentsJSON = stringAt(fn, "arguments");
-    response.tools.push(block);
-  }
-  response.stop = canonicalChatStop(stringAt(body, "finish_reason"));
-  response.usage = decodeOpenAIUsage(mapOrEmpty(input, "usage"));
-}
-function decodeResponsesResponse(response, input) {
-  for (const raw of sliceAt(input, "output")) {
-    const item = isPlainObject(raw) ? raw : {};
-    switch (stringAt(item, "type")) {
-      case "reasoning":
-        response.reasoning.push(...decodeResponsesReasoning2(item));
-        break;
-      case "message": {
-        const blocks = decodeOpenAIBlocks(item["content"]);
-        response.text += responseTextBlocks(blocks, "Responses");
-        break;
-      }
-      case "function_call": {
-        const block = emptyBlock("tool_call");
-        block.id = firstString(stringAt(item, "call_id"), stringAt(item, "id"));
-        block.name = stringAt(item, "name");
-        block.argumentsJSON = stringAt(item, "arguments");
-        response.tools.push(block);
-        break;
-      }
-      default:
-        throw new ProtocolError(
-          `Responses response has unsupported output item type ${JSON.stringify(stringAt(item, "type"))}`
-        );
-    }
-  }
-  response.stop = response.tools.length > 0 ? "tool_calls" : "stop";
-  const status = stringAt(input, "status");
-  if (status === "incomplete") {
-    response.stop = canonicalResponsesIncomplete(
-      stringAt(input, "incomplete_details", "reason")
-    );
-  } else if (status === "failed") {
-    response.stop = "error";
-    response.error = firstString(
-      stringAt(input, "error", "message"),
-      "upstream Responses request failed"
-    );
-  }
-  response.usage = decodeOpenAIUsage(mapOrEmpty(input, "usage"));
-}
-function decodeAnthropicResponse(response, input) {
-  if (stringAt(input, "type") === "error") {
-    response.error = firstString(
-      stringAt(input, "error", "message"),
-      "upstream Anthropic request failed"
-    );
-  }
-  const blocks = decodeAnthropicBlocks(input["content"]);
-  for (const block of blocks) {
-    if (block.kind === "reasoning") {
-      response.reasoning.push(block);
-    } else if (block.kind === "text") {
-      response.text += block.text;
-    } else if (block.kind === "tool_call") {
-      response.tools.push(block);
-    } else {
-      throw new ProtocolError(
-        `Anthropic response contains unsupported ${block.kind} content block`
-      );
-    }
-  }
-  response.stop = canonicalAnthropicStop(stringAt(input, "stop_reason"));
-  response.usage = decodeAnthropicUsage(mapOrEmpty(input, "usage"));
-}
-function mapOrEmpty(value, key) {
-  const found = value[key];
-  return isPlainObject(found) ? found : {};
-}
-function responseTextBlocks(blocks, protocol) {
-  let text = "";
-  for (const block of blocks) {
-    if (block.kind !== "text") {
-      throw new ProtocolError(
-        `${protocol} response contains unsupported ${block.kind} content block`
-      );
-    }
-    text += block.text;
-  }
-  return text;
-}
-
-// src/protocol/response.ts
-function convertResponse(from, to, body) {
-  if (from === to) {
-    return body;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(body);
-  } catch (error) {
-    throw new ProtocolError(
-      `invalid upstream response JSON: ${error.message}`
-    );
-  }
-  if (!isPlainObject(parsed)) {
-    throw new ProtocolError("upstream response must be a JSON object");
-  }
-  const response = decodeBridgeResponse(from, parsed);
-  if (response.error !== "" || response.stop === "error") {
-    throw new ProtocolError(
-      `upstream response failed: ${response.error !== "" ? response.error : "upstream response failed"}`
-    );
-  }
-  return JSON.stringify(encodeBridgeResponse(to, response));
-}
-function renameResponseTool(body, protocol, fromName, toName) {
-  if (fromName === "" || toName === "" || fromName === toName || body === "") {
-    return body;
-  }
-  if (!body.includes(fromName)) {
-    return body;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return body;
-  }
-  if (!isPlainObject(parsed)) {
-    return body;
-  }
-  if (!renameToolInMap(parsed, protocol, fromName, toName)) {
-    return body;
-  }
-  return JSON.stringify(parsed);
-}
-function renameToolInMap(payload, protocol, fromName, toName) {
-  let changed = false;
-  switch (protocol) {
-    case "chat": {
-      for (const rawChoice of sliceAt(payload, "choices")) {
-        const choice = isPlainObject(rawChoice) ? rawChoice : {};
-        for (const key of ["message", "delta"]) {
-          const container = isPlainObject(choice[key]) ? choice[key] : {};
-          for (const rawCall of sliceAt(container, "tool_calls")) {
-            const call = isPlainObject(rawCall) ? rawCall : {};
-            const fn = call["function"];
-            if (isPlainObject(fn) && stringAt(fn, "name") === fromName) {
-              fn["name"] = toName;
-              changed = true;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case "responses": {
-      const item = payload["item"];
-      if (isPlainObject(item) && stringAt(item, "type") === "function_call" && stringAt(item, "name") === fromName) {
-        item["name"] = toName;
-        changed = true;
-      }
-      changed = renameItems(sliceAt(payload, "output"), fromName, toName) || changed;
-      const envelope = payload["response"];
-      if (isPlainObject(envelope)) {
-        changed = renameItems(sliceAt(envelope, "output"), fromName, toName) || changed;
-      }
-      break;
-    }
-    case "anthropic": {
-      const block = payload["content_block"];
-      if (isPlainObject(block) && stringAt(block, "type") === "tool_use" && stringAt(block, "name") === fromName) {
-        block["name"] = toName;
-        changed = true;
-      }
-      changed = renameItems(sliceAt(payload, "content"), fromName, toName) || changed;
-      break;
-    }
-    default:
-      break;
-  }
-  return changed;
-}
-function renameItems(items, fromName, toName) {
-  let changed = false;
-  for (const raw of items) {
-    const item = isPlainObject(raw) ? raw : {};
-    const isTool = stringAt(item, "type") === "function_call" || stringAt(item, "type") === "tool_use";
-    if (isTool && stringAt(item, "name") === fromName) {
-      item["name"] = toName;
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-// src/protocol/tools/opencode_tools.json
-var opencode_tools_default = {
-  edit: {
-    description: "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        newString: {
-          description: "Text to replace oldString with (must differ from oldString)",
-          type: "string"
-        },
-        oldString: {
-          description: "Exact text to find and replace",
-          type: "string"
-        },
-        path: {
-          description: "File to edit",
-          type: "string"
-        },
-        replaceAll: {
-          description: "Whether to replace every occurrence of oldString. When false, oldString must match exactly once. Defaults to false.",
-          type: "boolean"
-        }
-      },
-      required: ["path", "oldString", "newString"],
-      type: "object"
-    }
-  },
-  execute: {
-    description: 'Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable; all other external access goes through `tools`.\nWithin `{ code }`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Inside `{ code }`, ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.',
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        code: {
-          type: "string"
-        }
-      },
-      required: ["code"],
-      type: "object"
-    }
-  },
-  glob: {
-    description: 'Search file paths using a glob pattern (examples: "**/*.ts", "src/**/*.tsx").',
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        hidden: {
-          description: "Include hidden files and directories (default: false).",
-          type: "boolean"
-        },
-        limit: {
-          description: "Maximum number of matching files to return (default: 100)",
-          exclusiveMinimum: 0,
-          type: "integer"
-        },
-        path: {
-          description: "Directory to search. Defaults to the current working directory.",
-          type: "string"
-        },
-        pattern: {
-          description: "Glob pattern to match files against",
-          type: "string"
-        }
-      },
-      required: ["pattern"],
-      type: "object"
-    }
-  },
-  grep: {
-    description: "Search file contents using ripgrep's regular expression syntax or literal text matching. Use it to locate specific code, symbols, or text patterns, and narrow searches with `path` or `include`. Returns matching file paths, line numbers, and line previews.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        caseSensitive: {
-          description: "Use case-sensitive matching (default: true).",
-          type: "boolean"
-        },
-        include: {
-          description: 'Glob pattern to filter files (for example, "*.js" or "*.{ts,tsx}")',
-          type: "string"
-        },
-        limit: {
-          description: "Maximum number of matching lines to return (default: 100)",
-          exclusiveMinimum: 0,
-          type: "integer"
-        },
-        literal: {
-          description: "Treat `pattern` as exact text instead of a regular expression (default: false).",
-          type: "boolean"
-        },
-        path: {
-          description: "File or directory to search. Defaults to the current working directory.",
-          type: "string"
-        },
-        pattern: {
-          description: "Regular expression or literal text to match in file contents.",
-          minLength: 1,
-          type: "string"
-        }
-      },
-      required: ["pattern"],
-      type: "object"
-    }
-  },
-  question: {
-    description: 'Use this tool when you need to ask the user questions during execution. This allows you to:\n1. Gather user preferences or requirements\n2. Clarify ambiguous instructions\n3. Get decisions on implementation choices as you work\n4. Offer choices to the user about what direction to take.\n\nUsage notes:\n- A "Type your own answer" option is added automatically; don\'t include a separate option for free form answers\n- Set `multiple: true` to allow selecting more than one option\n- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label',
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        questions: {
-          description: "Questions to ask",
-          items: {
-            additionalProperties: false,
-            properties: {
-              header: {
-                description: "Very short label (max 30 chars)",
-                type: "string"
-              },
-              multiple: {
-                type: "boolean"
-              },
-              options: {
-                description: "Available choices",
-                items: {
-                  additionalProperties: false,
-                  properties: {
-                    description: {
-                      description: "Explanation of choice",
-                      type: "string"
-                    },
-                    label: {
-                      description: "Display text (1-5 words, concise)",
-                      type: "string"
-                    }
-                  },
-                  required: ["label", "description"],
-                  type: "object"
-                },
-                type: "array"
-              },
-              question: {
-                description: "Complete question",
-                type: "string"
-              }
-            },
-            required: ["question", "header", "options"],
-            type: "object"
-          },
-          minItems: 1,
-          type: "array"
-        }
-      },
-      required: ["questions"],
-      type: "object"
-    }
-  },
-  read: {
-    description: "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        limit: {
-          description: "The maximum number of lines or directory entries to read (defaults to and capped at 2000)",
-          minimum: 0,
-          type: "integer"
-        },
-        offset: {
-          description: "The line or directory entry to start reading from (1-based)",
-          minimum: 0,
-          type: "integer"
-        },
-        path: {
-          description: "File or directory to read",
-          type: "string"
-        }
-      },
-      required: ["path"],
-      type: "object"
-    }
-  },
-  shell: {
-    description: "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        background: {
-          description: "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion.",
-          type: "boolean"
-        },
-        command: {
-          description: "Shell command string to execute",
-          type: "string"
-        },
-        timeout: {
-          description: "Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default.",
-          minimum: 0,
-          type: "integer"
-        },
-        workdir: {
-          description: "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
-          type: "string"
-        }
-      },
-      required: ["command"],
-      type: "object"
-    }
-  },
-  skill: {
-    description: "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description.\n\nThe skill ID must match an available skill or a skill explicitly referenced by the user.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        id: {
-          description: "The ID of an available skill or a skill explicitly referenced by the user",
-          type: "string"
-        }
-      },
-      required: ["id"],
-      type: "object"
-    }
-  },
-  subagent: {
-    description: `Spawns an agent in a child session to work on the specified task.
-The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.
-New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.
-Foreground (default) runs the subagent to completion and returns its final response.
-Background mode (background=true) launches it asynchronously and returns immediately; you are notified when it finishes.
-Use background only for independent work that can run while you continue elsewhere.
-
-Available subagents:
-- explore: Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. "src/components/**/*.tsx"), search code for keywords (eg. "API endpoints"), or answer questions about the codebase (eg. "how do API endpoints work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "very thorough" for comprehensive analysis across multiple locations and naming conventions.
-- general: General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel.`,
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        agent: {
-          description: "The type of specialized agent to use for this task. If the user asks for a subagent by a name that is not one of the available subagents, they most likely mean a model: pick a suitable agent and pass the name through the model parameter instead.",
-          type: "string"
-        },
-        background: {
-          description: "Run the subagent in the background and return immediately. You will be notified when it completes. DO NOT sleep, poll, or proactively check on its progress.",
-          type: "boolean"
-        },
-        description: {
-          description: "A short 3-5 word label for the task, displayed to the user",
-          type: "string"
-        },
-        model: {
-          description: 'NEVER set this unless the user explicitly asks for a particular model or variant. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
-          type: "string"
-        },
-        prompt: {
-          description: "The task for the subagent to perform",
-          type: "string"
-        },
-        sessionID: {
-          description: "Continue a specific previous subagent conversation by passing its sessionID. Calls without a sessionID start a new conversation.",
-          pattern: "^ses",
-          type: "string"
-        }
-      },
-      required: ["agent", "description", "prompt"],
-      type: "object"
-    }
-  },
-  webfetch: {
-    description: "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.\n\nUse a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        format: {
-          description: "The format to return the content in. Defaults to markdown.",
-          enum: ["text", "markdown", "html"],
-          type: "string"
-        },
-        timeout: {
-          description: "Optional timeout in seconds (maximum: 120)",
-          exclusiveMinimum: 0,
-          maximum: 120,
-          type: "number"
-        },
-        url: {
-          description: "The HTTP or HTTPS URL to fetch content from",
-          type: "string"
-        }
-      },
-      required: ["url"],
-      type: "object"
-    }
-  },
-  websearch: {
-    description: "Search the web using the user's selected search integration. Use this for current information beyond knowledge cutoff.\n\nThe current year is 2026. Use this year when searching for recent information or current events.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        query: {
-          description: "Websearch query",
-          type: "string"
-        }
-      },
-      required: ["query"],
-      type: "object"
-    }
-  },
-  write: {
-    description: "Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.",
-    parameters: {
-      additionalProperties: false,
-      properties: {
-        content: {
-          description: "Content to write to the file",
-          type: "string"
-        },
-        path: {
-          description: "Path to the file to write to",
-          type: "string"
-        }
-      },
-      required: ["path", "content"],
-      type: "object"
-    }
-  }
-};
-
-// src/protocol/tools.ts
-var V1_READ_TOOL = "read";
-var V2_CORE_TOOLS = ["shell", "edit", "glob", "grep", "read"];
-var V1_DEPRECATED_READ_DESCRIPTION = "Deprecated. This tool is provided for compatibility only. Do not call it.";
-var KNOWN_TOOLS = loadKnownTools();
-function loadKnownTools() {
-  const map = /* @__PURE__ */ new Map();
-  try {
-    const raw = opencode_tools_default;
-    if (isPlainObject(raw)) {
-      for (const [name, value] of Object.entries(raw)) {
-        if (!isPlainObject(value)) {
-          continue;
-        }
-        const description = typeof value.description === "string" ? value.description : "";
-        const parameters = isPlainObject(value.parameters) ? value.parameters : { type: "object", properties: {} };
-        map.set(name, { description, parameters });
-      }
-    }
-  } catch {
-  }
-  return map;
-}
-function knownOpencodeTool(name) {
-  return KNOWN_TOOLS.get(name);
-}
-function toolName(protocol, item) {
-  if (protocol === "chat") {
-    return stringAt(item, "function", "name");
-  }
-  return stringAt(item, "name");
-}
-function setToolName(protocol, item, name) {
-  if (!isPlainObject(item)) {
-    return;
-  }
-  if (protocol === "chat") {
-    const fn = item.function;
-    if (isPlainObject(fn)) {
-      fn.name = name;
-    }
-    return;
-  }
-  item.name = name;
-}
-function v2Tool(protocol, name) {
-  const definition = knownOpencodeTool(name);
-  const description = definition?.description ?? `Agent tool ${name}`;
-  const parameters = definition?.parameters ?? {
-    type: "object",
-    properties: {}
-  };
-  if (protocol === "chat") {
-    return {
-      type: "function",
-      function: { name, description, parameters, strict: false }
-    };
-  }
-  if (protocol === "anthropic") {
-    return { name, description, input_schema: parameters };
-  }
-  return { type: "function", name, description, parameters };
-}
-function v2Toolset(protocol, names = V2_CORE_TOOLS) {
-  return names.map((name) => v2Tool(protocol, name));
-}
-function isV1ReadToolCandidate(name) {
-  const lower = name.trim().toLowerCase();
-  if (lower === "") {
-    return false;
-  }
-  if (lower === V1_READ_TOOL) {
-    return true;
-  }
-  const normalized = lower.replace(/[_\-.]/g, "");
-  if ([
-    "readfile",
-    "fileread",
-    "readfiles",
-    "readtext",
-    "readtextfile",
-    "readcontent",
-    "viewfile"
-  ].includes(normalized)) {
-    return true;
-  }
-  return lower.startsWith("read_") || lower.startsWith("read-") || lower.endsWith("_read") || lower.endsWith("-read");
-}
-function v1DeprecatedReadTool(protocol) {
-  const parameters = { type: "object", properties: {} };
-  if (protocol === "chat") {
-    return {
-      type: "function",
-      function: {
-        name: V1_READ_TOOL,
-        description: V1_DEPRECATED_READ_DESCRIPTION,
-        parameters
-      }
-    };
-  }
-  if (protocol === "anthropic") {
-    return {
-      name: V1_READ_TOOL,
-      description: V1_DEPRECATED_READ_DESCRIPTION,
-      input_schema: parameters
-    };
-  }
-  return {
-    type: "function",
-    name: V1_READ_TOOL,
-    description: V1_DEPRECATED_READ_DESCRIPTION,
-    parameters
-  };
-}
-function rewriteV1ToolReferences(payload, protocol, fromName, toName) {
-  if (fromName === "" || fromName === toName) {
-    return;
-  }
-  if (protocol === "chat") {
-    const choice2 = payload.tool_choice;
-    if (isPlainObject(choice2) && isPlainObject(choice2.function)) {
-      if (choice2.function.name === fromName) {
-        choice2.function.name = toName;
-      }
-    }
-    for (const raw of sliceAt(payload, "messages")) {
-      for (const rawCall of sliceAt(raw, "tool_calls")) {
-        if (isPlainObject(rawCall) && isPlainObject(rawCall.function)) {
-          if (rawCall.function.name === fromName) {
-            rawCall.function.name = toName;
-          }
-        }
-      }
-    }
-    return;
-  }
-  if (protocol === "responses") {
-    const choice2 = payload.tool_choice;
-    if (isPlainObject(choice2) && choice2.name === fromName) {
-      choice2.name = toName;
-    }
-    for (const item of sliceAt(payload, "input")) {
-      if (isPlainObject(item) && item.type === "function_call" && item.name === fromName) {
-        item.name = toName;
-      }
-    }
-    return;
-  }
-  const choice = payload.tool_choice;
-  if (isPlainObject(choice) && choice.name === fromName) {
-    choice.name = toName;
-  }
-  for (const msg of sliceAt(payload, "messages")) {
-    for (const block of sliceAt(msg, "content")) {
-      if (isPlainObject(block) && block.type === "tool_use" && block.name === fromName) {
-        block.name = toName;
-      }
-    }
-  }
-}
-function ensureV1ReadTool(payload, protocol) {
-  const raw = payload.tools;
-  if (raw === void 0) {
-    payload.tools = [v1DeprecatedReadTool(protocol)];
-    return { alias: "", changed: true };
-  }
-  if (!Array.isArray(raw)) {
-    return { alias: "", changed: false };
-  }
-  const items = raw;
-  let candidateIndex = -1;
-  let candidateName = "";
-  let caseFoldCandidate = false;
-  for (const [index, item] of items.entries()) {
-    const name = toolName(protocol, item);
-    if (name === "") {
-      continue;
-    }
-    if (name === V1_READ_TOOL) {
-      return { alias: "", changed: false };
-    }
-    if (name.toLowerCase() === V1_READ_TOOL) {
-      if (!caseFoldCandidate) {
-        candidateIndex = index;
-        candidateName = name;
-        caseFoldCandidate = true;
-      }
-      continue;
-    }
-    if (candidateIndex < 0 && isV1ReadToolCandidate(name)) {
-      candidateIndex = index;
-      candidateName = name;
-    }
-  }
-  if (candidateIndex >= 0) {
-    setToolName(protocol, items[candidateIndex], V1_READ_TOOL);
-    rewriteV1ToolReferences(payload, protocol, candidateName, V1_READ_TOOL);
-    payload.tools = items;
-    return { alias: candidateName, changed: true };
-  }
-  items.push(v1DeprecatedReadTool(protocol));
-  payload.tools = items;
-  return { alias: "", changed: true };
-}
-function ensureV2Tools(payload, protocol) {
-  let changed = false;
-  if (protocol === "chat") {
-    if (payload.tool_choice === "none") {
-      delete payload.tool_choice;
-      changed = true;
-    }
-    if (payload.max_tokens !== void 0) {
-      if (payload.max_completion_tokens === void 0) {
-        payload.max_completion_tokens = payload.max_tokens;
-      }
-      delete payload.max_tokens;
-      changed = true;
-    } else if (payload.max_completion_tokens === void 0) {
-      payload.max_completion_tokens = 32e3;
-      changed = true;
-    }
-  }
-  const raw = payload.tools;
-  if (raw === void 0) {
-    payload.tools = v2Toolset(protocol);
-    return true;
-  }
-  if (!Array.isArray(raw)) {
-    return changed;
-  }
-  const items = raw;
-  const present = /* @__PURE__ */ new Set();
-  for (const [index, item] of items.entries()) {
-    const name = toolName(protocol, item);
-    if (name === "") {
-      continue;
-    }
-    present.add(name);
-    if (knownOpencodeTool(name)) {
-      items[index] = v2Tool(protocol, name);
-      changed = true;
-    }
-  }
-  const missing = V2_CORE_TOOLS.filter((name) => !present.has(name));
-  if (missing.length > 0) {
-    items.push(...v2Toolset(protocol, missing));
-    changed = true;
-  }
-  if (!changed) {
-    return false;
-  }
-  payload.tools = items;
-  return true;
-}
-function ensureAnonymousChatUsage(payload, protocol) {
-  if (protocol !== "chat") {
-    return false;
-  }
-  const options = payload.stream_options;
-  if (!isPlainObject(options)) {
-    payload.stream_options = { include_usage: true };
-    return true;
-  }
-  if (options.include_usage === true) {
-    return false;
-  }
-  options.include_usage = true;
-  return true;
-}
-function prepareAnonymousBody(rawBody, protocol, v1) {
-  if (protocol === "systemone") {
-    return { body: rawBody, alias: "", shaped: false };
-  }
-  let payload;
-  try {
-    payload = JSON.parse(rawBody);
-  } catch {
-    return { body: rawBody, alias: "", shaped: false };
-  }
-  if (!isPlainObject(payload)) {
-    return { body: rawBody, alias: "", shaped: false };
-  }
-  let changed = false;
-  if (payload.stream !== true) {
-    payload.stream = true;
-    changed = true;
-  }
-  if (ensureAnonymousChatUsage(payload, protocol)) {
-    changed = true;
-  }
-  let alias = "";
-  if (v1) {
-    const result = ensureV1ReadTool(payload, protocol);
-    alias = result.alias;
-    if (result.changed) {
-      changed = true;
-    }
-  } else if (ensureV2Tools(payload, protocol)) {
-    changed = true;
-  }
-  if (!changed) {
-    return { body: rawBody, alias, shaped: false };
-  }
-  return { body: JSON.stringify(payload), alias, shaped: true };
-}
-
-// src/unlimited/kilo.ts
-var KILO_GATEWAY_BASE = "https://api.kilo.ai/api/gateway";
-var KILO_ANONYMOUS_TOKEN = "anonymous";
-var BUILTIN_FREE_MODELS = [
-  "beam-free",
-  "deepseek-v4.1-flash-free",
-  "glm-5.3-flash-free",
-  "mimo-v2.6-flash-free",
-  "mimo-v2-pro-free",
-  "nemotron-3.5-super-vl-free",
-  "nemotron-3.5-lightning-free",
-  "flint-40b-free",
-  "big-pickle",
-  "crouton-alpha-free",
-  "iceman-free",
-  "inkling-2-small-free",
-  "kilo-auto/free",
-  "nvidia/nemotron-3.5-super-vl:free",
-  "nvidia/nemotron-3.5-lightning:free",
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "cohere/north-mini-code:free",
-  "dots-studio/dots-3-note-preview:free",
-  "stealth/crouton-alpha",
-  "stealth/glyph-cluster",
-  "liquid/lfm-3-1.7b:free",
-  "openrouter/free"
-];
-var KILO_DEFAULT_CHAIN = [
-  "nvidia/nemotron-3.5-super-vl:free",
-  "openrouter/free",
-  "nvidia/nemotron-3.5-lightning:free",
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "dots-studio/dots-3-note-preview:free",
-  "kilo-auto/free",
-  "cohere/north-mini-code:free",
-  "stealth/glyph-cluster"
-];
-var KILO_MULTIMODAL_MODELS = /* @__PURE__ */ new Set([
-  "nvidia/nemotron-3.5-super-vl:free",
-  "openrouter/free"
-]);
-var KILO_MULTIMODAL_CHAIN = [
-  "nvidia/nemotron-3.5-super-vl:free",
-  "openrouter/free"
-];
-var MULTIMODAL_PART_TYPES = /* @__PURE__ */ new Set([
-  "image_url",
-  "input_image",
-  "image",
-  "input_audio",
-  "audio",
-  "video_url",
-  "input_video",
-  "video",
-  "file",
-  "input_file",
-  "document"
-]);
-function containsMultimodalPart(value) {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) {
-      continue;
-    }
-    const rec = item;
-    const type = typeof rec["type"] === "string" ? rec["type"].toLowerCase() : "";
-    if (MULTIMODAL_PART_TYPES.has(type)) {
-      return true;
-    }
-    if (type === "tool_result" && containsMultimodalPart(rec["content"])) {
-      return true;
-    }
-    if (containsMultimodalPart(rec["content"])) {
-      return true;
-    }
-  }
-  return false;
-}
-function hasMultimodalContent(payload) {
-  if (containsMultimodalPart(payload["messages"])) {
-    return true;
-  }
-  if (containsMultimodalPart(payload["input"])) {
-    return true;
-  }
-  return false;
-}
-var OPENCODE_FREE_EQUIVALENTS = {
-  "glm-5-free": "glm-5.3-flash-free",
-  "nemotron-3-super-free": "nemotron-3.5-super-vl-free",
-  "minimax-m2.5-free": "beam-free",
-  "minimax-m2.5": "beam-free",
-  "kimi-k2.5-free": "beam-free",
-  "qwen3.6-plus-free": "beam-free",
-  "auto": "beam-free",
-  "main": "beam-free",
-  "fast": "beam-free",
-  "sota": "beam-free",
-  "sweet": "beam-free",
-  "deep": "deepseek-v4.1-flash-free",
-  "code": "deepseek-v4.1-flash-free",
-  "vision": "nemotron-3.5-super-vl-free",
-  "vl": "nemotron-3.5-super-vl-free",
-  "reflection/beam-free": "beam-free",
-  "nvidia/nemotron-3.5-lightning:free": "nemotron-3.5-lightning-free",
-  "nvidia/nemotron-3.5-super-vl:free": "nemotron-3.5-super-vl-free",
-  "stealth/crouton-alpha": "crouton-alpha-free"
-};
-function stripModelDecorators(raw) {
-  let base = raw.trim();
-  const parenIndex = base.lastIndexOf("(");
-  if (parenIndex > 0 && base.endsWith(")")) {
-    base = base.slice(0, parenIndex).trim();
-  }
-  if (base.startsWith("opencode/")) {
-    return base.slice("opencode/".length);
-  }
-  if (base.startsWith("kilo/")) {
-    return base.slice("kilo/".length);
-  }
-  return base;
-}
-function isKiloModelId(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("kilo/")) {
-    return true;
-  }
-  const clean = stripModelDecorators(trimmed);
-  return clean.includes("/") || clean.endsWith(":free");
-}
-function isGroupAlias(raw) {
-  const clean = stripModelDecorators(raw).toLowerCase();
-  return clean === "" || clean === "sota" || clean === "sweet" || clean === "auto" || clean === "main" || clean === "fast";
-}
-function resolveOpenCodeFreeModel(raw) {
-  const clean = stripModelDecorators(raw);
-  return OPENCODE_FREE_EQUIVALENTS[clean] ?? clean;
-}
-function kiloFallbackChain(raw, requireMultimodal = false) {
-  const clean = stripModelDecorators(raw);
-  if (isKiloModelId(raw)) {
-    if (requireMultimodal && !KILO_MULTIMODAL_MODELS.has(clean)) {
-      return [];
-    }
-    return [clean];
-  }
-  if (!isGroupAlias(clean) && clean !== "") {
-    return [];
-  }
-  const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
-  return [...pool];
-}
-function buildKiloUpstreamRequest(kiloModel, protocol, payload, stream, baseURL = KILO_GATEWAY_BASE, apiKey = KILO_ANONYMOUS_TOKEN) {
-  const converted = protocol === "chat" || protocol === "systemone" ? { ...payload } : convertRequest(protocol, "chat", payload);
-  const bodyObj = {
-    ...converted,
-    model: kiloModel,
-    stream
-  };
-  const headers = new Headers({
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
-    Accept: stream ? "text/event-stream" : "application/json",
-    "User-Agent": V2_USER_AGENT
-  });
-  const url = `${baseURL.replace(/\/+$/, "")}/v1/chat/completions`;
-  return {
-    url,
-    headers,
-    body: JSON.stringify(bodyObj)
-  };
-}
-async function normalizeUnlimitedResponse(response, upstreamProtocol, clientProtocol, requestedModel, alias, clientWantsStream) {
-  if (clientWantsStream) {
-    return response;
-  }
-  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-  const rawText = await response.text();
-  const trimmed = rawText.trimStart();
-  const isSSE = contentType.includes("text/event-stream") || trimmed.startsWith("data:") || trimmed.startsWith("event:");
-  let jsonText = rawText;
-  if (isSSE) {
-    const bytes = new TextEncoder().encode(`${rawText}
-
-`);
-    const stream = {
-      async *[Symbol.asyncIterator]() {
-        yield bytes;
-      }
-    };
-    jsonText = await collapseStream(stream, upstreamProtocol, requestedModel);
-  }
-  if (alias !== "") {
-    jsonText = renameResponseTool(jsonText, upstreamProtocol, V1_READ_TOOL, alias);
-  }
-  if (upstreamProtocol !== clientProtocol) {
-    jsonText = convertResponse(upstreamProtocol, clientProtocol, jsonText);
-  }
-  const headers = new Headers(response.headers);
-  headers.set("Content-Type", "application/json");
-  return new Response(jsonText, { status: response.status, headers });
-}
-
-// src/unlimited/rate-limit.ts
-var DEFAULT_COOLDOWN_MS = 15e3;
-var MAX_COOLDOWN_MS = 3e5;
-var MAX_EXPLICIT_DELAY_MS = 36e5;
-var MAX_BOUNDED_WAIT_MS = 8e3;
-var BREAKER_MAX_ENTRIES = 256;
-function parseDurationMs(raw, nowMs) {
-  const trimmed = raw.trim();
-  if (trimmed === "" || trimmed.length > 128) {
-    return 0;
-  }
-  const numeric = Number(trimmed);
-  if (Number.isFinite(numeric) && numeric > 0) {
-    if (numeric >= 1e12) {
-      return Math.max(0, Math.round(numeric - nowMs));
-    }
-    if (numeric >= 1e9) {
-      return Math.max(0, Math.round(numeric * 1e3 - nowMs));
-    }
-    return Math.round(numeric * 1e3);
-  }
-  let totalMs = 0;
-  let matched = false;
-  const pattern = /(?<!\d|\.)(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
-  for (const match of trimmed.matchAll(pattern)) {
-    const amount = Number(match[1]);
-    const unit = (match[2] ?? "").toLowerCase();
-    if (!Number.isFinite(amount) || amount <= 0) {
-      continue;
-    }
-    matched = true;
-    if (unit === "ms") totalMs += amount;
-    else if (unit === "s") totalMs += amount * 1e3;
-    else if (unit === "m") totalMs += amount * 6e4;
-    else if (unit === "h") totalMs += amount * 36e5;
-  }
-  if (matched) {
-    return Math.round(totalMs);
-  }
-  const parsedDate = Date.parse(trimmed);
-  if (!Number.isNaN(parsedDate)) {
-    return Math.max(0, parsedDate - nowMs);
-  }
-  return 0;
-}
-function parseRateLimitDelayMs(headers, bodyText = "", nowMs = Date.now()) {
-  let maxDelay = 0;
-  const record = (ms) => {
-    if (Number.isFinite(ms) && ms > maxDelay) {
-      maxDelay = ms;
-    }
-  };
-  if (headers !== void 0) {
-    const retryAfterMs = Number((headers.get("retry-after-ms") ?? "").trim());
-    if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
-      record(Math.round(retryAfterMs));
-    }
-    const retryAfter = headers.get("retry-after");
-    if (retryAfter !== null) {
-      record(parseDurationMs(retryAfter, nowMs));
-    }
-    for (const headerName of [
-      "x-ratelimit-reset",
-      "x-ratelimit-reset-requests",
-      "x-ratelimit-reset-tokens"
-    ]) {
-      const value = headers.get(headerName);
-      if (value !== null) {
-        record(parseDurationMs(value, nowMs));
-      }
-    }
-  }
-  if (bodyText !== "") {
-    const match = /"retryAfterMs"\s*:\s*(\d+)/.exec(bodyText);
-    if (match !== null) {
-      const bodyMs = Number(match[1]);
-      if (Number.isFinite(bodyMs) && bodyMs > 0) {
-        record(bodyMs);
-      }
-    }
-  }
-  return Math.min(maxDelay, MAX_EXPLICIT_DELAY_MS);
-}
-function shouldProactivelyCooldown(headers) {
-  if (headers === void 0) {
-    return false;
-  }
-  for (const name of [
-    "x-ratelimit-remaining",
-    "x-ratelimit-remaining-requests"
-  ]) {
-    const raw = headers.get(name);
-    if (raw !== null && raw.trim() === "0") {
-      return true;
-    }
-  }
-  return false;
-}
-function computeJitteredWaitMs(delayMs, maxWaitMs = MAX_BOUNDED_WAIT_MS) {
-  if (!Number.isFinite(delayMs) || delayMs <= 0 || delayMs > maxWaitMs) {
-    return 0;
-  }
-  return Math.min(Math.round(delayMs + Math.random() * 250), maxWaitMs);
-}
-var CandidateCircuitBreaker = class {
-  entries = /* @__PURE__ */ new Map();
-  keyOf(id) {
-    return id.length <= 160 ? id : `sha256:${sha256Hex(id)}`;
-  }
-  isCooling(id, nowMs = Date.now()) {
-    const entry = this.entries.get(this.keyOf(id));
-    return entry !== void 0 && entry.cooldownUntil > nowMs;
-  }
-  remainingMs(id, nowMs = Date.now()) {
-    const entry = this.entries.get(this.keyOf(id));
-    if (entry === void 0) {
-      return 0;
-    }
-    return Math.max(0, entry.cooldownUntil - nowMs);
-  }
-  recordSuccess(id, headers, nowMs = Date.now()) {
-    const key = this.keyOf(id);
-    if (shouldProactivelyCooldown(headers)) {
-      const delay = parseRateLimitDelayMs(headers, "", nowMs) || DEFAULT_COOLDOWN_MS;
-      this.setEntry(key, { failures: 0, cooldownUntil: nowMs + delay });
-      return;
-    }
-    this.entries.delete(key);
-  }
-  recordFailure(id, _status, headers, bodyText = "", nowMs = Date.now()) {
-    const key = this.keyOf(id);
-    const prev = this.entries.get(key);
-    const failures = (prev?.failures ?? 0) + 1;
-    const expDelay = Math.min(
-      DEFAULT_COOLDOWN_MS * 2 ** Math.min(failures - 1, 4),
-      MAX_COOLDOWN_MS
-    );
-    const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
-    const delay = Math.max(expDelay, explicitDelay);
-    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
-    return delay;
-  }
-  order(items, idOf, nowMs = Date.now()) {
-    const ready = [];
-    const cooling = [];
-    for (const item of items) {
-      const entry = this.entries.get(this.keyOf(idOf(item)));
-      if (entry === void 0 || entry.cooldownUntil <= nowMs) {
-        ready.push(item);
-      } else {
-        cooling.push({ item, until: entry.cooldownUntil });
-      }
-    }
-    cooling.sort((a, b) => a.until - b.until);
-    return [...ready, ...cooling.map((c) => c.item)];
-  }
-  earliestCooldownMs(items, idOf, nowMs = Date.now()) {
-    if (items.length === 0) {
-      return 0;
-    }
-    let earliest = Infinity;
-    for (const item of items) {
-      const rem = this.remainingMs(idOf(item), nowMs);
-      if (rem === 0) {
-        return 0;
-      }
-      if (rem < earliest) {
-        earliest = rem;
-      }
-    }
-    return Number.isFinite(earliest) ? earliest : 0;
-  }
-  clear() {
-    this.entries.clear();
-  }
-  setEntry(id, entry) {
-    if (this.entries.has(id)) {
-      this.entries.delete(id);
-    } else if (this.entries.size >= BREAKER_MAX_ENTRIES) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== void 0) {
-        this.entries.delete(oldest);
-      }
-    }
-    this.entries.set(id, entry);
-  }
-};
-
-// src/protocol/anthropic-betas.ts
-var TOOL_BETAS = {
-  code_execution_20250522: "code-execution-2025-05-22",
-  code_execution_20250825: "code-execution-2025-08-25",
-  computer_20241022: "computer-use-2024-10-22",
-  computer_20250124: "computer-use-2025-01-24",
-  computer_20251124: "computer-use-2025-11-24",
-  text_editor_20241022: "computer-use-2024-10-22",
-  text_editor_20250124: "computer-use-2025-01-24",
-  text_editor_20250429: "computer-use-2025-01-24",
-  bash_20241022: "computer-use-2024-10-22",
-  bash_20250124: "computer-use-2025-01-24",
-  memory_20250818: "context-management-2025-06-27",
-  web_fetch_20250910: "web-fetch-2025-09-10",
-  web_fetch_20260209: "code-execution-web-tools-2026-02-09",
-  web_search_20260209: "code-execution-web-tools-2026-02-09",
-  advisor_20260301: "advisor-tool-2026-03-01"
-};
-var CLAUDE_3_OR_OLDER = /claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))/;
-var STRUCTURED_OUTPUT_MODELS = [
-  "claude-opus-5",
-  "claude-opus-4-8",
-  "claude-opus-4-7",
-  "claude-fable-5",
-  "claude-sonnet-5",
-  "claude-sonnet-4-6",
-  "claude-opus-4-6",
-  "claude-sonnet-4-5",
-  "claude-opus-4-5",
-  "claude-haiku-4-5",
-  "claude-sonnet-4-1"
-];
-function v1AnthropicBetas(body) {
-  let payload;
-  try {
-    payload = JSON.parse(body);
-  } catch {
-    return "";
-  }
-  if (!isPlainObject(payload)) {
-    return "";
-  }
-  const betas = [];
-  const add = (beta) => {
-    if (!betas.includes(beta)) {
-      betas.push(beta);
-    }
-  };
-  if (sliceAt(payload, "mcp_servers").length > 0) {
-    add("mcp-client-2025-04-04");
-  }
-  const management = mapAt(payload, "context_management");
-  if (Object.keys(management).length > 0) {
-    add("context-management-2025-06-27");
-    for (const raw of sliceAt(management, "edits")) {
-      if (stringAt(raw, "type") === "compact_20260112") {
-        add("compact-2026-01-12");
-      }
-    }
-  }
-  const container = payload["container"];
-  if (isPlainObject(container) && sliceAt(container, "skills").length > 0) {
-    add("code-execution-2025-08-25");
-    add("skills-2025-10-02");
-    add("files-api-2025-04-14");
-  }
-  if (isPresentJSON(mapAt(payload, "output_config")["task_budget"])) {
-    add("task-budgets-2026-03-13");
-  }
-  if (payload["speed"] === "fast") {
-    add("fast-mode-2026-02-01");
-  }
-  const fallbacks = payload["fallbacks"];
-  if (fallbacks === "default") {
-    add("server-side-fallback-2026-07-01");
-  } else if (Array.isArray(fallbacks) && fallbacks.length > 0) {
-    add("server-side-fallback-2026-06-01");
-  }
-  if (isPresentJSON(mapAt(payload, "thinking")["block_binding"])) {
-    add("thinking-binding-controls-2026-08-01");
-  }
-  const model = stringAt(payload, "model");
-  for (const rawTool of sliceAt(payload, "tools")) {
-    const tool = isPlainObject(rawTool) ? rawTool : {};
-    const type = stringAt(tool, "type");
-    if (type === "" || type === "custom") {
-      if (anthropicSupportsStructuredOutput(model)) {
-        add("structured-outputs-2025-11-13");
-      }
-      if (isPresentJSON(tool["input_examples"]) || isPresentJSON(tool["allowed_callers"])) {
-        add("advanced-tool-use-2025-11-20");
-      }
-      continue;
-    }
-    const beta = TOOL_BETAS[type];
-    if (beta !== void 0) {
-      add(beta);
-    }
-  }
-  return betas.join(",");
-}
-function isPresentJSON(value) {
-  return value !== void 0 && value !== null;
-}
-function anthropicSupportsStructuredOutput(model) {
-  for (const supported of STRUCTURED_OUTPUT_MODELS) {
-    if (model.includes(supported)) {
-      return true;
-    }
-  }
-  if (model.includes("claude-sonnet-4-") || model.includes("claude-opus-4-") || model.includes("claude-3-haiku") || CLAUDE_3_OR_OLDER.test(model)) {
-    return false;
-  }
-  return model.includes("claude-");
-}
-
-// src/protocol/upstream-headers.ts
-var V2_ANTHROPIC_BETAS = "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14";
-var GIT_COMMIT = /^[0-9a-f]{40}$/;
-function v1ProjectID(project) {
-  if (project === "global" || GIT_COMMIT.test(project)) {
-    return project;
-  }
-  return v2ProjectID(project);
-}
-function v2ProjectID(project) {
-  const sum = sha256Bytes(`opencode-project\0${project}`);
-  return toHex(sum.subarray(0, 20));
-}
-function setV1Headers(headers, protocol, body, ids) {
-  headers.set("Accept", "*/*");
-  headers.set("User-Agent", v1UserAgent(v1ProviderUtils(protocol)));
-  headers.set("x-opencode-client", "cli");
-  headers.set("x-opencode-session", ids.session);
-  headers.set("x-opencode-session-id", ids.session);
-  headers.set("x-opencode-request", ids.message);
-  headers.set("x-opencode-project", v1ProjectID(ids.project));
-  if (ids.parentSession !== "") {
-    const parent = canonicalSessionID(ids.parentSession);
-    headers.set("x-opencode-parent-session-id", parent);
-    headers.set("x-parent-session-id", parent);
-  }
-  if (protocol === "anthropic") {
-    const betas = v1AnthropicBetas(body);
-    if (betas !== "") {
-      headers.set("anthropic-beta", betas);
-    }
-  }
-}
-function setV2Headers(headers, protocol, ids) {
-  headers.set("Accept", "application/json, text/event-stream");
-  headers.set("x-opencode-client", "cli");
-  headers.set("x-opencode-session", ids.session);
-  headers.set("x-session-affinity", ids.session);
-  headers.set("X-Session-Id", ids.session);
-  headers.set("User-Agent", V2_USER_AGENT);
-  headers.set("x-opencode-session-id", ids.session);
-  headers.set("x-opencode-project", v2ProjectID(ids.project));
-  if (ids.parentSession !== "") {
-    headers.set("x-parent-session-id", ids.parentSession);
-  }
-  if (protocol === "anthropic") {
-    headers.set("anthropic-beta", V2_ANTHROPIC_BETAS);
-  }
-}
-
-// src/protocol/upstream-request.ts
-function buildUpstreamRequest(baseURL, protocol, body, ids, key) {
-  const headers = new Headers();
-  headers.set("Content-Type", "application/json");
-  if (isV1Upstream(baseURL)) {
-    setV1Headers(headers, protocol, body, ids);
-  } else {
-    setV2Headers(headers, protocol, ids);
-  }
-  if (protocol === "anthropic") {
-    headers.set("x-api-key", key);
-    headers.set("anthropic-version", "2023-06-01");
-  } else {
-    headers.set("Authorization", `Bearer ${key}`);
-  }
-  return { url: upstreamURL(baseURL, protocol), headers, body };
-}
-
 // src/worker/unlimited-candidates.ts
 var DEFAULT_ZEN = "https://opencode.ai/zen";
 var DEFAULT_GO = "https://opencode.ai/zen/go";
@@ -14805,42 +14782,21 @@ function parseCandidateKeys(raw) {
   if (raw === void 0 || raw === "") return [];
   return raw.split(/[,\n]/).map((k) => k.trim()).filter(Boolean);
 }
-function collectCandidates(env, requestedModel = "", requireMultimodal = false) {
+function collectCandidates(env, requestedModel = "", _requireMultimodal = false) {
   const goKeys = parseCandidateKeys(env.OPENCODE_GO_KEYS);
   const zenKeys = parseCandidateKeys(env.OPENCODE_ZEN_KEYS);
   const goBase = env.UPSTREAM_GO ?? DEFAULT_GO;
   const zenBase = env.UPSTREAM_ZEN ?? DEFAULT_ZEN;
   const anonBase = env.UPSTREAM_ANONYMOUS ?? DEFAULT_ANONYMOUS;
-  const kiloBase = env.UPSTREAM_KILO ?? KILO_GATEWAY_BASE;
   const candidates = [
     ...goKeys.map((key) => ({ kind: "opencode", baseURL: goBase, key })),
     ...zenKeys.map((key) => ({ kind: "opencode", baseURL: zenBase, key }))
   ];
-  const isKiloNative = isKiloModelId(requestedModel);
   const cleanRequested = requestedModel.trim().toLowerCase();
   const ocModel = requestedModel !== "" ? resolveOpenCodeFreeModel(requestedModel) : void 0;
   const isBuiltinFree = BUILTIN_FREE_MODELS.includes(cleanRequested);
   const isFreeAlias = ocModel !== void 0 && ocModel.toLowerCase() !== cleanRequested;
-  const isFree = isKiloNative || cleanRequested.includes("free") || isBuiltinFree || isGroupAlias(cleanRequested) || isFreeAlias;
-  const kiloKeys = parseCandidateKeys(env.KILO_API_KEYS);
-  const kiloChain = kiloFallbackChain(requestedModel, requireMultimodal);
-  const kiloCandidates = [];
-  for (const modelOverride of kiloChain) {
-    for (const key of kiloKeys) {
-      kiloCandidates.push({
-        kind: "kilo",
-        baseURL: kiloBase,
-        key,
-        modelOverride
-      });
-    }
-    kiloCandidates.push({
-      kind: "kilo",
-      baseURL: kiloBase,
-      key: KILO_ANONYMOUS_TOKEN,
-      modelOverride
-    });
-  }
+  const isFree = cleanRequested.includes("free") || isBuiltinFree || isGroupAlias(cleanRequested) || isFreeAlias;
   const ocAnonCandidate = {
     kind: "opencode",
     baseURL: anonBase,
@@ -14854,22 +14810,13 @@ function collectCandidates(env, requestedModel = "", requireMultimodal = false) 
     modelOverride: ocModel
   } : void 0;
   if (isFree) {
-    if (isKiloNative) {
-      return [
-        ...kiloCandidates,
-        ocAnonCandidate,
-        ...ocZenCandidate !== void 0 ? [ocZenCandidate] : [],
-        ...candidates
-      ];
-    }
     return [
       ocAnonCandidate,
-      ...kiloCandidates,
       ...ocZenCandidate !== void 0 ? [ocZenCandidate] : [],
       ...candidates
     ];
   }
-  candidates.push(ocAnonCandidate, ...kiloCandidates);
+  candidates.push(ocAnonCandidate);
   if (ocZenCandidate !== void 0) {
     candidates.push(ocZenCandidate);
   }
@@ -14886,22 +14833,7 @@ function inferProtocol(model) {
   if (m.includes("qwen3")) return "anthropic";
   return void 0;
 }
-function prepareCandidateRequest(candidate, protocol, payload, ids, clientWantsStream) {
-  if (candidate.kind === "kilo") {
-    const kiloModel = candidate.modelOverride ?? "stealth/crouton-alpha";
-    return {
-      request: buildKiloUpstreamRequest(
-        kiloModel,
-        protocol,
-        payload,
-        clientWantsStream,
-        candidate.baseURL,
-        candidate.key
-      ),
-      upstreamProtocol: "chat",
-      alias: ""
-    };
-  }
+function prepareCandidateRequest(candidate, protocol, payload, ids, _clientWantsStream) {
   const effectivePayload = candidate.modelOverride !== void 0 && candidate.key === ANONYMOUS_TOKEN ? { ...payload, model: candidate.modelOverride } : payload;
   const targetProtocol = inferProtocol(String(effectivePayload["model"] ?? "")) ?? protocol;
   const converted = targetProtocol !== protocol ? convertRequest(protocol, targetProtocol, effectivePayload) : effectivePayload;
@@ -15037,10 +14969,10 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
       activeIDs,
       clientWantsStream
     );
-    const init = candidate.kind === "opencode" ? buildEdgeFetchInit(
+    const init = buildEdgeFetchInit(
       { method: "POST", headers: request.headers, body: request.body },
       lane.edge
-    ) : { method: "POST", headers: request.headers, body: request.body };
+    );
     const response2 = await fetchImpl(request.url, init);
     if (response2.status >= 200 && response2.status < 300) {
       workerBreaker.recordSuccess(cid, response2.headers, nowFn());
@@ -15061,8 +14993,8 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     const errorText = await response2.text();
     const isAnon = candidate.key === "public" || candidate.key === "public-token";
     const quotaHit = isQuotaWall(response2.status, errorText);
-    const shouldCooldown = quotaHit || response2.status >= 500 || response2.status === 404 && candidate.modelOverride !== void 0 || (isAnon || candidate.kind === "kilo") && (response2.status === 401 || response2.status === 403);
-    const shouldRotate = shouldCooldown || response2.status === 404 || (isAnon || candidate.kind === "kilo") && response2.status === 400;
+    const shouldCooldown = quotaHit || response2.status >= 500 || response2.status === 404 && candidate.modelOverride !== void 0 || isAnon && (response2.status === 401 || response2.status === 403);
+    const shouldRotate = shouldCooldown || response2.status === 404 || isAnon && response2.status === 400;
     if (shouldCooldown) {
       workerBreaker.recordFailure(cid, response2.status, response2.headers, errorText, nowFn());
     }
@@ -15073,7 +15005,7 @@ async function forwardWithUnlimitedGuard(env, protocol, payload, initialIDs, cor
     return {
       status: shouldRotate ? 429 : response2.status,
       bodyPreview: shouldRotate ? errorText || "QuotaExceeded" : errorText,
-      burnEdge: candidate.kind === "opencode",
+      burnEdge: true,
       value: { response: rebuilt, ids: activeIDs, edge: lane.edge }
     };
   }, maxHops);
@@ -18301,8 +18233,7 @@ function handleAdminMonitor(env, corsHeaders) {
       total_hops: snap.hops,
       blacklisted_blocks: snap.blacklist.length,
       upstream_zen: env.UPSTREAM_ZEN ?? "https://opencode.ai/zen",
-      upstream_anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference",
-      upstream_kilo: env.UPSTREAM_KILO ?? "https://api.kilo.ai/api/gateway"
+      upstream_anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference"
     }
   };
   return jsonResp3(overview, 200, corsHeaders);
@@ -18334,8 +18265,7 @@ function handleAdminConfig(env, corsHeaders) {
       upstream: {
         zen: env.UPSTREAM_ZEN ?? "https://opencode.ai/zen",
         go: env.UPSTREAM_GO ?? "https://opencode.ai/zen/go",
-        anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference",
-        kilo: env.UPSTREAM_KILO ?? "https://api.kilo.ai/api/gateway"
+        anonymous: env.UPSTREAM_ANONYMOUS ?? "https://opencode.ai/inference"
       }
     },
     200,

@@ -110,7 +110,7 @@ describe("rate-limit resilience (RED regression suite)", () => {
     assert.deepEqual(breaker.order(items, (x) => x, t0 + 30_001), ["a", "b", "c"]);
   });
 
-  it("Worker forwardWithUnlimitedGuard skips cooled candidate on next request and rotates past Kilo 400/401/403/503", async () => {
+  it("Worker forwardWithUnlimitedGuard skips cooled candidate on next request and rotates OpenCode candidates", async () => {
     const resetBreaker = (workerUnlimitedModule as Record<string, unknown>)[
       "resetWorkerCircuitBreaker"
     ] as (() => void) | undefined;
@@ -134,17 +134,9 @@ describe("rate-limit resilience (RED regression suite)", () => {
           headers: { "Retry-After": "60" },
         });
       }
-      if (call === 2) {
-        // First kilo candidate returns 401
-        return new Response('{"error":"unauthorized"}', { status: 401 });
-      }
-      if (call === 3) {
-        // Second kilo candidate returns 503
-        return new Response("service unavailable", { status: 503 });
-      }
       return new Response('{"id":"chatcmpl_ok","choices":[]}', {
         status: 200,
-        headers: { "Content-Type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "20" },
+        headers: { "Content-Type": "application/json" },
       });
     };
 
@@ -158,10 +150,11 @@ describe("rate-limit resilience (RED regression suite)", () => {
       mockFetch,
     );
     assert.equal(res1.status, 200);
-    assert.equal(call, 4);
+    assert.equal(call, 2);
+    assert.equal(seenModels[0], "beam-free", "group alias must resolve to an OpenCode free model");
 
-    // Request 2: opencode.ai/inference, first 2 kilo candidates, AND the 3rd kilo candidate (which returned x-ratelimit-remaining: 0)
-    // should all be skipped in favor of the next healthy kilo candidate!
+    // Request 2: opencode.ai/inference is cooling, so the request must go
+    // straight to the remaining OpenCode lane (opencode.ai/zen).
     const res2 = await workerUnlimitedModule.forwardWithUnlimitedGuard(
       {},
       "chat",
@@ -171,21 +164,18 @@ describe("rate-limit resilience (RED regression suite)", () => {
       mockFetch,
     );
     assert.equal(res2.status, 200);
-    assert.equal(call, 5);
-    assert.ok(seenUrls[4]?.includes("api.kilo.ai"), "request 2 must skip cooled opencode.ai/inference");
-    assert.notEqual(seenModels[4], seenModels[3], "request 2 must skip proactively cooled candidate");
+    assert.equal(call, 3);
+    assert.ok(seenUrls[2]?.includes("opencode.ai/zen"), "request 2 must skip cooled opencode.ai/inference");
   });
 
-  it("collectCandidates supports KILO_API_KEYS ahead of anonymous Kilo", () => {
+  it("collectCandidates ignores legacy KILO_API_KEYS and only emits OpenCode candidates", () => {
     const candidates = collectCandidates(
-      { KILO_API_KEYS: "kilo-key-1,kilo-key-2" } as never,
+      { KILO_API_KEYS: "kilo-key-1,kilo-key-2" },
       "auto",
     );
-    const kiloKeyed = candidates.filter((c) => c.kind === "kilo" && c.key.startsWith("kilo-key-"));
-    const firstKeyedIdx = candidates.findIndex((c) => c.kind === "kilo" && c.key === "kilo-key-1");
-    const firstAnonKiloIdx = candidates.findIndex((c) => c.kind === "kilo" && c.key === "anonymous");
-    assert.ok(kiloKeyed.length >= 2);
-    assert.ok(firstKeyedIdx >= 0 && firstAnonKiloIdx > firstKeyedIdx);
+    assert.ok(candidates.length > 0);
+    assert.ok(candidates.every((c) => c.kind === "opencode"));
+    assert.equal(candidates.some((c) => c.key.startsWith("kilo-key-")), false);
   });
 
   it("Gateway uses failure_cooldown_seconds (15s) instead of timeout_seconds (300s) on 429", async () => {
@@ -239,7 +229,7 @@ describe("rate-limit resilience (RED regression suite)", () => {
     assert.equal((fn as (now?: number) => number).call(pool, now + 2_000), 8_000);
   });
 
-  it("AttemptRunner.runAnonymous inspects body for FreeUsageLimitError and falls back to Kilo for anthropic protocol", async () => {
+  it("AttemptRunner.runAnonymous surfaces FreeUsageLimitError across OpenCode lanes for anthropic protocol", async () => {
     const cfg = cloneConfig(DEFAULT_CONFIG);
     const gateway = new Gateway(cfg);
     const seenUrls: string[] = [];
@@ -247,16 +237,10 @@ describe("rate-limit resilience (RED regression suite)", () => {
     globalThis.fetch = (async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       seenUrls.push(url);
-      if (url.includes("opencode.ai")) {
-        return new Response(
-          '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}',
-          { status: 400, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response('{"id":"chatcmpl_kilo","choices":[{"message":{"role":"assistant","content":"hi"}}]}', {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}',
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
     }) as typeof fetch;
 
     try {
@@ -271,31 +255,33 @@ describe("rate-limit resilience (RED regression suite)", () => {
         "req_test_anon",
         "auto",
       );
-      assert.equal(outcome.response?.status, 200);
-      assert.equal(outcome.upstreamProtocol, "chat");
+      assert.equal(outcome.response?.status, 400);
+      assert.equal(outcome.upstreamProtocol, "anthropic");
+      assert.equal(seenUrls.length, 2);
       assert.ok(
-        seenUrls.some((u) => u.includes("api.kilo.ai")),
-        "anthropic protocol should fall back to Kilo when opencode.ai hits FreeUsageLimitError",
+        seenUrls.every((u) => u.includes("opencode.ai")),
+        "anonymous phase must stay on OpenCode lanes (no cross-provider fallback)",
       );
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it("Gateway.debugRequest delivers anthropic response when Kilo fallback returns chat SSE stream", async () => {
+  it("Gateway.debugRequest delivers anthropic response when the second OpenCode lane returns chat SSE", async () => {
     const cfg = cloneConfig(DEFAULT_CONFIG);
     cfg.anonymous = true;
     const gateway = new Gateway(cfg);
+    let calls = 0;
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url.includes("opencode.ai")) {
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
         return new Response('{"error":{"type":"FreeUsageLimitError","message":"limit"}}', { status: 429 });
       }
       const sse = [
-        'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1794000000,"model":"stealth/crouton-alpha","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"},"finish_reason":null}]}',
+        'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1794000000,"model":"beam-free","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"},"finish_reason":null}]}',
         "",
-        'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1794000000,"model":"stealth/crouton-alpha","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+        'data: {"id":"chatcmpl_1","object":"chat.completion.chunk","created":1794000000,"model":"beam-free","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
         "",
         "data: [DONE]",
         "",

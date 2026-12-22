@@ -179,7 +179,7 @@ export class AttemptRunner {
     return { response: lastResponse, error: lastError, attempts, records, alias: shaped.alias, shaped: shaped.shaped };
   }
 
-  // runAnonymous tries anonymous OpenCode and Kilo lanes across any protocol.
+  // runAnonymous tries the anonymous OpenCode lanes across any protocol.
   async runAnonymous(
     protocol: Protocol,
     body: string,

@@ -39,7 +39,7 @@ export const DOCS_METADATA: DocSectionMeta[] = [
     id: "models",
     category: "API & Protocols",
     title: "Model Catalog & Routing",
-    keywords: ["aliases", "deepseek", "qwen", "glm", "grok", "kimi", "unlimited", "kilo"],
+    keywords: ["aliases", "deepseek", "qwen", "glm", "grok", "kimi", "unlimited"],
   },
   {
     id: "webui",

@@ -24,12 +24,9 @@ export {
 } from "./doctor.js";
 export {
   BUILTIN_FREE_MODELS,
-  KILO_ANONYMOUS_TOKEN,
-  KILO_GATEWAY_BASE,
-  buildKiloUpstreamRequest,
   hasMultimodalContent,
-  isKiloModelId,
   isGroupAlias,
+  isKiloModelId,
   kiloFallbackChain,
   normalizeUnlimitedResponse,
   resolveOpenCodeFreeModel,

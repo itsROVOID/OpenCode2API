@@ -75,12 +75,11 @@ export const DOC_MODELS = `
   </div>
 
   <div class="docs-section">
-    <h2 class="docs-h2">Unlimited Dual-Lane Resilience</h2>
+    <h2 class="docs-h2">Unlimited OpenCode Resilience</h2>
     <p class="docs-p">The router deploys an innovative self-healing architecture:</p>
     <ul class="docs-p" style="padding-left: 20px; display: flex; flex-direction: column; gap: 8px;">
       <li><strong>DoH IPv6 Edge Pools:</strong> Resolves live Cloudflare edge IPs via DNS-over-HTTPS (<code>1.1.1.1/dns-query</code>) to bypass burned subnets.</li>
-      <li><strong>Autonomous Hop Rotation:</strong> Rotates device, session, and project identity tokens on 429 rate limit or quota triggers (up to 8 hops).</li>
-      <li><strong>Kilo Free Gateway Failover:</strong> Seamless automatic failover preventing downtime during upstream tier exhaustion.</li>
+      <li><strong>Autonomous Hop Rotation:</strong> Rotates device, session, and project identity tokens on 429 rate limit or quota triggers (up to 12 hops).</li>
     </ul>
   </div>
 </div>

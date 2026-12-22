@@ -113,7 +113,6 @@ export const DOC_CONFIGURATION = `
         <tr><td><code>ADMIN_PASSWORD</code></td><td>Secret</td><td>WebUI dashboard password</td></tr>
         <tr><td><code>WEBUI_PATH</code></td><td>Text</td><td>Custom dashboard path (e.g. /admin)</td></tr>
         <tr><td><code>CF_API_TOKEN</code></td><td>Secret</td><td>Cloudflare token with Workers Scripts permissions</td></tr>
-        <tr><td><code>KILO_API_KEY</code></td><td>Secret</td><td>Kilo Free Gateway zero-quota key</td></tr>
       </tbody>
     </table>
   </div>

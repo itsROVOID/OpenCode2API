@@ -202,7 +202,8 @@ describe("unlimited guard (zen-guard & zen-hop)", () => {
     });
 
     // Assert
-    assert.equal(MAX_HOP_TRIES, 8);
+    // One hop per distinct /64 prefix in the default pool.
+    assert.equal(MAX_HOP_TRIES, DEFAULT_AAAA_POOL.length);
     assert.equal(calls, 3);
     assert.equal(result.value, "ok");
     assert.equal(guard.snapshot().hops, 2);

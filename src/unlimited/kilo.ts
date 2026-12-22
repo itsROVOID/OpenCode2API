@@ -1,13 +1,7 @@
 import type { Protocol } from "../types/config.js";
 import { collapseStream } from "../protocol/collapse.js";
-import { convertRequest } from "../protocol/convert.js";
-import { V2_USER_AGENT } from "../protocol/lanes.js";
 import { convertResponse, renameResponseTool } from "../protocol/response.js";
 import { V1_READ_TOOL } from "../protocol/tools.js";
-import type { UpstreamRequest } from "../protocol/upstream-request.js";
-
-export const KILO_GATEWAY_BASE = "https://api.kilo.ai/api/gateway";
-export const KILO_ANONYMOUS_TOKEN = "anonymous";
 
 // Built-in free models across OpenCode Zen v2.2.5 and Kilo Free Gateway.
 export const BUILTIN_FREE_MODELS = [
@@ -32,27 +26,6 @@ export const BUILTIN_FREE_MODELS = [
   "stealth/crouton-alpha",
   "stealth/glyph-cluster",
   "liquid/lfm-3-1.7b:free",
-  "openrouter/free",
-] as const;
-
-const KILO_DEFAULT_CHAIN = [
-  "nvidia/nemotron-3.5-super-vl:free",
-  "openrouter/free",
-  "nvidia/nemotron-3.5-lightning:free",
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "dots-studio/dots-3-note-preview:free",
-  "kilo-auto/free",
-  "cohere/north-mini-code:free",
-  "stealth/glyph-cluster",
-] as const;
-
-const KILO_MULTIMODAL_MODELS = new Set<string>([
-  "nvidia/nemotron-3.5-super-vl:free",
-  "openrouter/free",
-]);
-
-const KILO_MULTIMODAL_CHAIN = [
-  "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free",
 ] as const;
 
@@ -172,58 +145,15 @@ export function resolveOpenCodeFreeModel(raw: string): string {
   return OPENCODE_FREE_EQUIVALENTS[clean] ?? clean;
 }
 
-// kiloFallbackChain returns the ordered list of Kilo Free Gateway model IDs.
-// Concrete non-Kilo models are never silently substituted with a different model;
-// only explicit Kilo model IDs and virtual group aliases (e.g. auto, sota) use it.
+// kiloFallbackChain returns the ordered list of Kilo Free Gateway model IDs
+// used as a fallback chain. The Kilo fallback is removed from this proxy —
+// group aliases resolve to OpenCode free models via resolveOpenCodeFreeModel
+// instead of a second provider, so it resolves to nothing here.
 export function kiloFallbackChain(
-  raw: string,
-  requireMultimodal = false,
+  _raw: string,
+  _requireMultimodal = false,
 ): string[] {
-  const clean = stripModelDecorators(raw);
-  if (isKiloModelId(raw)) {
-    if (requireMultimodal && !KILO_MULTIMODAL_MODELS.has(clean)) {
-      return [];
-    }
-    return [clean];
-  }
-  if (!isGroupAlias(clean) && clean !== "") {
-    return [];
-  }
-  const pool = requireMultimodal ? KILO_MULTIMODAL_CHAIN : KILO_DEFAULT_CHAIN;
-  return [...pool];
-}
-
-// buildKiloUpstreamRequest formats an OpenAI-compatible request for the
-// Kilo Gateway (using an explicit API key when provided, or the anonymous token).
-export function buildKiloUpstreamRequest(
-  kiloModel: string,
-  protocol: Protocol,
-  payload: Record<string, unknown>,
-  stream: boolean,
-  baseURL: string = KILO_GATEWAY_BASE,
-  apiKey: string = KILO_ANONYMOUS_TOKEN,
-): UpstreamRequest {
-  const converted =
-    protocol === "chat" || protocol === "systemone"
-      ? { ...payload }
-      : convertRequest(protocol, "chat", payload);
-  const bodyObj: Record<string, unknown> = {
-    ...converted,
-    model: kiloModel,
-    stream,
-  };
-  const headers = new Headers({
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
-    Accept: stream ? "text/event-stream" : "application/json",
-    "User-Agent": V2_USER_AGENT,
-  });
-  const url = `${baseURL.replace(/\/+$/, "")}/v1/chat/completions`;
-  return {
-    url,
-    headers,
-    body: JSON.stringify(bodyObj),
-  };
+  return [];
 }
 
 // normalizeUnlimitedResponse collapses SSE to JSON when the client requested

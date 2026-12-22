@@ -9,13 +9,11 @@ import {
   UnlimitedGuard,
   computeJitteredWaitMs,
   isQuotaWall,
-  kiloFallbackChain,
   peekErrorBody,
 } from "../unlimited/index.js";
 import { ANONYMOUS_CREDENTIAL, type UpstreamResponse } from "./upstream-client.js";
 import {
   anonymousUpstreams,
-  attemptKiloAnonymous,
   buildAttemptRecord,
   sendRequest,
   shapeBody,
@@ -23,9 +21,9 @@ import {
   type UpstreamLanes,
 } from "./attempt-helpers.js";
 
-type AnonCandidate =
-  | { kind: "opencode"; id: string; baseURL: string }
-  | { kind: "kilo"; id: string; kiloModel: string };
+// Every candidate is an OpenCode lane: the Kono gateway fallback was removed
+// from the chain, so a request no longer falls back to a second provider.
+type AnonCandidate = { kind: "opencode"; id: string; baseURL: string };
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -107,8 +105,8 @@ export async function attemptOpenCodeAnonymous(
   };
 }
 
-// runAnonymousLane walks ordered OpenCode and Kilo anonymous candidates across
-// any protocol with circuit-breaker ordering and guard edge rotation.
+// runAnonymousLane walks ordered OpenCode anonymous candidates across any
+// protocol with circuit-breaker ordering and guard edge rotation.
 export async function runAnonymousLane(params: {
   guard: UnlimitedGuard;
   breaker: CandidateCircuitBreaker;
@@ -122,18 +120,13 @@ export async function runAnonymousLane(params: {
   model: string;
 }): Promise<AttemptOutcome> {
   const records: UpstreamAttemptRecord[] = [];
-  const rawCandidates: AnonCandidate[] = [
-    ...anonymousUpstreams(params.upstream).map((baseURL) => ({
-      kind: "opencode" as const,
-      id: `opencode:${baseURL}|${params.model}`,
-      baseURL,
-    })),
-    ...kiloFallbackChain(params.model).map((kiloModel) => ({
-      kind: "kilo" as const,
-      id: `kilo:${kiloModel}`,
-      kiloModel,
-    })),
-  ];
+  const rawCandidates: AnonCandidate[] = anonymousUpstreams(
+    params.upstream,
+  ).map((baseURL) => ({
+    kind: "opencode" as const,
+    id: `opencode:${baseURL}|${params.model}`,
+    baseURL,
+  }));
 
   let ready = rawCandidates.filter((c) => !params.breaker.isCooling(c.id));
   if (ready.length === 0) {
@@ -180,28 +173,17 @@ export async function runAnonymousLane(params: {
         },
       };
     }
-    const result =
-      candidate.kind === "opencode"
-        ? await attemptOpenCodeAnonymous(
-            params.metrics,
-            params.timeoutSeconds,
-            candidate.baseURL,
-            params.protocol,
-            params.body,
-            activeIDs,
-            params.requestID,
-            params.model,
-            lane.edge,
-          )
-        : await attemptKiloAnonymous(
-            params.metrics,
-            params.timeoutSeconds,
-            params.protocol,
-            params.body,
-            params.requestID,
-            params.model,
-            candidate.kiloModel,
-          );
+    const result = await attemptOpenCodeAnonymous(
+      params.metrics,
+      params.timeoutSeconds,
+      candidate.baseURL,
+      params.protocol,
+      params.body,
+      activeIDs,
+      params.requestID,
+      params.model,
+      lane.edge,
+    );
     attempts += result.attempts;
     records.push(...result.records);
 
@@ -220,7 +202,12 @@ export async function runAnonymousLane(params: {
     const status = updatedResult.response?.status ?? 0;
     const quotaHit = isQuotaWall(status, errorBody);
     const shouldCooldown =
-      quotaHit || status === 401 || status === 403 || status === 404 || status >= 500 || status === 0;
+      quotaHit ||
+      status === 401 ||
+      status === 403 ||
+      status === 404 ||
+      status >= 500 ||
+      status === 0;
     const shouldRotate = shouldCooldown || status === 400;
     if (shouldCooldown) {
       params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
@@ -228,7 +215,7 @@ export async function runAnonymousLane(params: {
     return {
       status: shouldRotate ? 429 : status,
       bodyPreview: shouldRotate ? errorBody || "QuotaExceeded" : errorBody,
-      burnEdge: candidate.kind === "opencode",
+      burnEdge: true,
       value: updatedResult,
     };
   }, maxHops);
@@ -250,6 +237,6 @@ export async function runAnonymousLane(params: {
     records,
     alias: final.alias,
     shaped: final.shaped,
-    upstreamProtocol: final.upstreamProtocol,
+    upstreamProtocol: final.upstreamProtocol ?? params.protocol,
   };
 }

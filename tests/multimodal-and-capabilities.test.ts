@@ -91,97 +91,56 @@ describe("Multimodal routing & fallback regression tests", () => {
     );
   });
 
-  it("kiloFallbackChain excludes text-only and dead models when requireMultimodal is true", () => {
-    const chain = kiloFallbackChain("auto", true);
-    assert.ok(chain.length > 0, "must return at least one multimodal fallback");
-    for (const model of [
-      "stealth/crouton-alpha",
-      "nvidia/nemotron-3.5-lightning:free",
-      "nvidia/nemotron-3-ultra-550b-a55b:free",
-      "kilo-auto/free",
-      "cohere/north-mini-code:free",
-      "stealth/glyph-cluster",
-    ]) {
-      assert.equal(
-        chain.includes(model),
-        false,
-        `model ${model} must not appear in multimodal fallback chain`,
-      );
-    }
-    assert.ok(chain.includes("nvidia/nemotron-3.5-super-vl:free"));
-    assert.ok(chain.includes("openrouter/free"));
+  it("kiloFallbackChain is empty because the Kilo fallback was removed", () => {
+    assert.deepEqual(kiloFallbackChain("auto", true), []);
+    assert.deepEqual(kiloFallbackChain("auto"), []);
   });
 
-  it("collectCandidates never substitutes concrete OpenCode model deepseek-v4.1-flash-free with Kilo models", () => {
+  it("collectCandidates keeps a single OpenCode provider chain without Kilo candidates", () => {
     const candidates = collectCandidates(
-      {
-        UPSTREAM_ANONYMOUS: "https://opencode.ai/inference",
-        UPSTREAM_KILO: "https://api.kilo.ai/api/gateway",
-      },
+      { UPSTREAM_ANONYMOUS: "https://opencode.ai/inference" },
       "deepseek-v4.1-flash-free",
       true,
     );
-    const kiloModels = candidates
-      .filter((c) => c.kind === "kilo")
-      .map((c) => c.modelOverride);
-    assert.deepEqual(kiloModels, []);
+    assert.ok(candidates.length > 0);
+    for (const candidate of candidates) {
+      assert.equal(candidate.kind, "opencode");
+      assert.equal(candidate.baseURL.includes("kilo.ai"), false);
+    }
   });
 
-  it("collectCandidates excludes text-only and dead Kilo fallbacks for multimodal group alias requests", () => {
+  it("collectCandidates resolves multimodal group alias requests to OpenCode free models only", () => {
     const candidates = collectCandidates(
-      {
-        UPSTREAM_ANONYMOUS: "https://opencode.ai/inference",
-        UPSTREAM_KILO: "https://api.kilo.ai/api/gateway",
-      },
+      { UPSTREAM_ANONYMOUS: "https://opencode.ai/inference" },
       "auto",
       true,
     );
-    const kiloModels = candidates
-      .filter((c) => c.kind === "kilo")
-      .map((c) => c.modelOverride);
-    assert.equal(kiloModels.includes("stealth/crouton-alpha"), false);
-    assert.equal(kiloModels.includes("nvidia/nemotron-3.5-lightning:free"), false);
-    assert.equal(kiloModels.includes("cohere/north-mini-code:free"), false);
-    assert.ok(kiloModels.includes("nvidia/nemotron-3.5-super-vl:free"));
+    assert.ok(candidates.length > 0);
+    assert.ok(candidates.every((c) => c.kind === "opencode"));
+    const overrides = candidates.map((c) => c.modelOverride);
+    assert.equal(overrides.includes("beam-free"), true);
+    assert.equal(overrides.includes("stealth/crouton-alpha"), false);
+    assert.equal(overrides.includes("nvidia/nemotron-3.5-lightning:free"), false);
+    assert.equal(overrides.includes("cohere/north-mini-code:free"), false);
   });
 
-  it("forwardWithUnlimitedGuard never routes multimodal requests to text-only or dead Kilo fallbacks", async () => {
+  it("forwardWithUnlimitedGuard routes multimodal requests over OpenCode only", async () => {
     const triedModels: string[] = [];
     const mockFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
       triedModels.push(String(body.model ?? ""));
-      if (triedModels.length === 1) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              message:
-                "Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag to enable multimodal processing.",
-            },
-          }),
-          { status: 400, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (body.model === "nvidia/nemotron-3.5-super-vl:free") {
-        return new Response(
-          JSON.stringify({
-            id: "chatcmpl-mm",
-            object: "chat.completion",
-            choices: [{ message: { role: "assistant", content: "saw image" } }],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
       return new Response(
-        JSON.stringify({ error: { message: "unavailable" } }),
-        { status: 503, headers: { "content-type": "application/json" } },
+        JSON.stringify({
+          id: "chatcmpl-mm",
+          object: "chat.completion",
+          choices: [{ message: { role: "assistant", content: "saw image" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
       );
     };
 
     const res = await forwardWithUnlimitedGuard(
-      {
-        UPSTREAM_ANONYMOUS: "https://opencode.ai/inference",
-        UPSTREAM_KILO: "https://api.kilo.ai/api/gateway",
-      },
+      { UPSTREAM_ANONYMOUS: "https://opencode.ai/inference" },
       "chat",
       {
         model: "auto",
@@ -201,6 +160,7 @@ describe("Multimodal routing & fallback regression tests", () => {
     );
 
     assert.equal(res.status, 200);
+    assert.equal(triedModels.includes("beam-free"), true);
     assert.equal(triedModels.includes("stealth/crouton-alpha"), false);
     assert.equal(triedModels.includes("nvidia/nemotron-3.5-lightning:free"), false);
     assert.equal(triedModels.includes("cohere/north-mini-code:free"), false);
