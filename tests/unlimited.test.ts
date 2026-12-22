@@ -469,6 +469,9 @@ describe("Cloudflare Worker unlimited endpoints & forwarding", () => {
     const monitorJson = (await monitorRes.json()) as Record<string, unknown>;
     assert.ok(monitorJson["metrics"]);
     assert.ok(monitorJson["worker"]);
+    const monitorConnection = monitorJson["connection"] as Record<string, unknown>;
+    assert.equal(monitorConnection["endpoint"], "https://worker.example");
+    assert.equal(monitorConnection["api_key"], "");
     const metricsObj = monitorJson["metrics"] as Record<string, unknown>;
     assert.ok(
       typeof metricsObj["uptime_seconds"] === "number" &&

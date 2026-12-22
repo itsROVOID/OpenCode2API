@@ -120,11 +120,48 @@ export function upstreamKeyViews(config: Config): Record<string, unknown>[] {
   return [...zenViews, ...goViews];
 }
 
+// serviceEndpoint turns the proxy listen address into the base URL clients
+// should call. Wildcard binds are shown as 127.0.0.1.
+export function serviceEndpoint(listen: string): string {
+  const value = listen.trim();
+  if (value === "") {
+    return "http://127.0.0.1:8080";
+  }
+  if (value.startsWith("https://") || value.startsWith("http://")) {
+    return value.replace(/\/+$/, "");
+  }
+  if (value.startsWith(":")) {
+    return `http://127.0.0.1${value}`;
+  }
+  const wildcard = value.match(/^(?:0\.0\.0\.0|\[::\]|\*):(\d+)$/);
+  if (wildcard !== null) {
+    return `http://127.0.0.1:${wildcard[1]}`;
+  }
+  if (value === "0.0.0.0" || value === "[::]" || value === "*") {
+    return "http://127.0.0.1:8080";
+  }
+  return `http://${value}`;
+}
+
+// primaryClientKey returns the first enabled client API key, falling back to
+// the first configured key.
+export function primaryClientKey(config: Config): string {
+  const enabled = config.server_keys.find(
+    (key) => config.server_key_metadata[fingerprintSecret(key)]?.disabled !== true,
+  );
+  return enabled ?? config.server_keys[0] ?? "";
+}
+
 // monitorPayload renders the monitor document.
 export function monitorPayload(server: WebUIServer): Record<string, unknown> {
+  const config = server.currentConfig();
   const metrics = server.gateway.metrics.snapshot();
   return {
     version: APP_VERSION,
+    connection: {
+      endpoint: serviceEndpoint(config.listen),
+      api_key: primaryClientKey(config),
+    },
     metrics,
     usage: metrics.usage,
     upstream: metrics.upstream,
@@ -132,7 +169,7 @@ export function monitorPayload(server: WebUIServer): Record<string, unknown> {
       models: server.gateway.catalog.snapshot(),
       keys: [],
       proxies: [],
-      anonymous: server.currentConfig().anonymous,
+      anonymous: config.anonymous,
       metadata: {
         ready: !server.gateway.catalog.snapshot().stale,
         models: server.gateway.catalog.list().length,

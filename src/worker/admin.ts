@@ -1,4 +1,5 @@
 import { BUILTIN_FREE_MODELS } from "../unlimited/index.js";
+import { parseWorkerKeys } from "./admin-keys.js";
 import { getWorkerGuard } from "./unlimited.js";
 import { Metrics } from "../telemetry/metrics.js";
 import {
@@ -252,13 +253,19 @@ export function handleAdminLogout(
 export function handleAdminMonitor(
   env: Record<string, string | undefined>,
   corsHeaders: Record<string, string>,
+  endpoint = "",
 ): Response {
   const guard = getWorkerGuard();
   const snap = guard.snapshot();
   const metrics = getWorkerMetrics();
   const metricsSnap = metrics.snapshot();
   const uptime = Math.max(0, Math.floor((Date.now() - getWorkerStartTime()) / 1000));
+  const { clientKeys } = parseWorkerKeys(env);
   const overview = {
+    connection: {
+      endpoint: endpoint.replace(/\/+$/, ""),
+      api_key: clientKeys[0] ?? "",
+    },
     metrics: {
       ...metricsSnap,
       uptime_seconds: uptime,

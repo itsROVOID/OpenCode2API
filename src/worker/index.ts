@@ -183,7 +183,7 @@ async function handle(
     return handleAdminAccount(request, env as never, CORS_HEADERS);
   }
   if (adminApi === "/api/monitor" && request.method === "GET") {
-    return handleAdminMonitor(env as never, CORS_HEADERS);
+    return handleAdminMonitor(env as never, CORS_HEADERS, url.origin);
   }
   if (adminApi === "/api/debug/models" && request.method === "GET") {
     return handleAdminModels(env as never, CORS_HEADERS);

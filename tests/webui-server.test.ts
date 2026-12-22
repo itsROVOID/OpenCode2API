@@ -6,8 +6,10 @@ import { DEFAULT_CONFIG } from "../src/config/defaults.js";
 import { WebUIServer } from "../src/server/admin/server.js";
 import { SessionStore, authVersionOf, SESSION_COOKIE } from "../src/server/admin/session.js";
 import { WEBUI_HTML } from "../src/webui/document.js";
-import { WEBUI_CORE, WEBUI_SETTINGS_PAGES, WEBUI_CONFIG_PAGE, WEBUI_SEGMENTED } from "../src/webui/script.js";
+import { WEBUI_CORE, WEBUI_SETTINGS_PAGES, WEBUI_CONFIG_PAGE, WEBUI_SEGMENTED, WEBUI_MONITOR_PAGES } from "../src/webui/script.js";
 import { handleAccount } from "../src/server/admin/config-routes.js";
+import { monitorPayload } from "../src/server/admin/views.js";
+import { fingerprintSecret } from "../src/config/secrets.js";
 import { ConfigStore } from "../src/config/store.js";
 import type { Config } from "../src/types/config.js";
 
@@ -206,6 +208,34 @@ describe("WebUI Server Session & Authentication", () => {
       /payload\s*&&\s*payload\.error/,
       "api helper should extract payload.error on error responses",
     );
+  });
+
+  it("exposes the client connection endpoint and primary API key in the monitor payload", () => {
+    const disabledKey = "sk-local-disabled";
+    const activeKey = "sk-local-active";
+    const config: Config = {
+      ...DEFAULT_CONFIG,
+      listen: "0.0.0.0:8080",
+      server_keys: [disabledKey, activeKey],
+      server_key_metadata: {
+        [fingerprintSecret(disabledKey)]: { name: "Disabled", disabled: true },
+        [fingerprintSecret(activeKey)]: { name: "Active" },
+      },
+    };
+    const gateway = new Gateway(config);
+    const server = new WebUIServer(gateway, config);
+    const payload = monitorPayload(server);
+    const connection = payload["connection"] as Record<string, unknown>;
+    assert.equal(connection["endpoint"], "http://127.0.0.1:8080");
+    assert.equal(connection["api_key"], activeKey);
+  });
+
+  it("renders the dashboard connection card with hidden API key, eye toggle and copy buttons", () => {
+    assert.match(WEBUI_MONITOR_PAGES, /connection-card/);
+    assert.match(WEBUI_MONITOR_PAGES, /id="conn-apikey-toggle"/);
+    assert.match(WEBUI_MONITOR_PAGES, /id="conn-apikey-copy"/);
+    assert.match(WEBUI_MONITOR_PAGES, /id="conn-endpoint-copy"/);
+    assert.match(WEBUI_MONITOR_PAGES, /maskedKey/);
   });
 
   it("does not call showLogin in saveAccount client script", () => {
