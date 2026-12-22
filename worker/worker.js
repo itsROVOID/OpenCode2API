@@ -9854,22 +9854,37 @@ var APPLE_TOUCH_ICON_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlA
 var FAVICON_ICO_BASE64 = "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";
 
 // src/unlimited/lane.ts
+var CLOUDFLARE_IPV6_BASE32 = [
+  "2400:cb00",
+  "2606:4700",
+  "2803:f800",
+  "2405:b500",
+  "2405:8100",
+  "2a06:98c0",
+  "2a06:98c1",
+  "2a06:98c2",
+  "2a06:98c3",
+  "2a06:98c4",
+  "2a06:98c5",
+  "2a06:98c6",
+  "2a06:98c7",
+  "2c0f:f248"
+];
+var PREFIXES_PER_BASE32 = 512;
+function generateCloudflareEdgePool() {
+  const edges = [];
+  for (const base of CLOUDFLARE_IPV6_BASE32) {
+    for (let i = 0; i < PREFIXES_PER_BASE32; i += 1) {
+      const hextet3 = (i >> 8).toString(16);
+      const hextet4 = (i & 255).toString(16);
+      edges.push(`${base}:${hextet3}:${hextet4}::1`);
+    }
+  }
+  return edges;
+}
 var DEFAULT_AAAA_POOL = [
   "2606:4700:10::ac42:ad95",
-  "2a06:98c0::/112b0c:1",
-  "2405:b500::1234abcd:1",
-  "2400:cb00::/1234abcd:1",
-  "2803:f800::/1234abcd:1",
-  "2c0f:f248::/1234abcd:1",
-  // Expanded /64 prefix list so each hop can claim a separate daily free-tier
-  // counter instead of reusing one block. Cloudflare announces many distinct
-  // /64 ranges for opencode.ai; the first is still the canonical default edge.
-  "2c9b:a200::/1234abcd:1",
-  "2507:2e00::/1234abcd:1",
-  "2c6f:c4b0::/1234abcd:1",
-  "28d7:c9a0::/1234abcd:1",
-  "2b5f:9a10::/1234abcd:1",
-  "24de:b8a0::/1234abcd:1"
+  ...generateCloudflareEdgePool()
 ];
 var DOH_URL = "https://1.1.1.1/dns-query?name=opencode.ai&type=AAAA";
 var IPV6_HEX_COLON = /^[0-9A-Fa-f:]+$/;
@@ -9897,6 +9912,30 @@ function expandIPv6Hextets(ipv6) {
   const missing = Math.max(8 - (left.length + right.length), 0);
   const middle = new Array(missing).fill("0");
   return [...left, ...middle, ...right];
+}
+function isValidIPv6Literal(value) {
+  const trimmed = value.trim();
+  if (!trimmed.includes(":") || !IPV6_HEX_COLON.test(trimmed) || trimmed.split("::").length > 2) {
+    return false;
+  }
+  return expandIPv6Hextets(trimmed).length === 8;
+}
+function mergeEdgePools(primary, fallback = DEFAULT_AAAA_POOL) {
+  const merged = [];
+  const seenPrefixes = /* @__PURE__ */ new Set();
+  for (const raw of [...primary, ...fallback]) {
+    const edge = raw.trim();
+    if (!isValidIPv6Literal(edge)) {
+      continue;
+    }
+    const prefix = normalizePrefix64(edge);
+    if (prefix === "" || seenPrefixes.has(prefix)) {
+      continue;
+    }
+    seenPrefixes.add(prefix);
+    merged.push(edge);
+  }
+  return merged;
 }
 async function resolveEdgePool(fetchImpl = fetch, timeoutMs = 3e3) {
   const controller = new AbortController();
@@ -9967,7 +10006,7 @@ function buildEdgeFetchInit(init, edge) {
 // src/unlimited/guard.ts
 var COOLDOWN_SECONDS = 75;
 var MAX_HOP_TRIES = 12;
-var BLACKLIST_MAX = 200;
+var BLACKLIST_MAX = 8192;
 function isQuotaWall(status, bodyText) {
   if (status === 429 || status === 402 || status === 529) {
     return true;
@@ -10040,7 +10079,7 @@ var UnlimitedGuard = class {
     const effectivePool = candidatePool !== void 0 && candidatePool.length > 0 ? [...candidatePool] : this.pool;
     let chosen = "";
     let tries = 0;
-    while (tries < MAX_HOP_TRIES) {
+    while (tries < effectivePool.length) {
       const candidate = effectivePool[(this.hops + tries) % effectivePool.length] ?? DEFAULT_AAAA_POOL[0];
       tries += 1;
       if (!this.isBurnt(candidate)) {
@@ -14867,14 +14906,14 @@ function getWorkerGuard() {
 }
 async function handleWorkerDoctor(fetchImpl = fetch) {
   const guard = getWorkerGuard();
-  const pool = await resolveEdgePool(fetchImpl);
+  const pool = mergeEdgePools(await resolveEdgePool(fetchImpl));
   guard.setPool(pool);
   return buildDoctorReport(guard, fetchImpl, "cloudflare-worker");
 }
 async function handleWorkerHop(fetchImpl = fetch) {
   const guard = getWorkerGuard();
   const oldEdge = guard.current().edge;
-  const pool = await resolveEdgePool(fetchImpl);
+  const pool = mergeEdgePools(await resolveEdgePool(fetchImpl));
   guard.setPool(pool);
   const rotated = guard.hop(pool, true);
   const snap = guard.snapshot();

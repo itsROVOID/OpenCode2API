@@ -21,7 +21,7 @@ export const DOC_OVERVIEW = `
     <ul class="docs-p" style="padding-left: 20px; display: flex; flex-direction: column; gap: 8px;">
       <li><strong>Tri-Protocol Routing:</strong> Single endpoint serves <code>/v1/chat/completions</code>, <code>/v1/messages</code>, and <code>/v1/responses</code>.</li>
       <li><strong>SSE Streaming & Reasoning:</strong> Full preservation of thinking deltas, tool call chunks, and token usage metrics.</li>
-      <li><strong>OpenCode Free-Tier Resilience:</strong> Single OpenCode provider chain with IPv6 DoH Cloudflare edge discovery rotating across many distinct daily counters (up to 12 hops), no Kilo fallback.</li>
+      <li><strong>OpenCode Free-Tier Resilience:</strong> Single OpenCode provider chain with IPv6 DoH Cloudflare edge discovery rotating across 7,000+ distinct /64 prefixes (up to 12 hops per request), no Kilo fallback.</li>
       <li><strong>Rich Attributes & 1M Context:</strong> Automatic catalog capability discovery preserving 1M token contexts without downgrades.</li>
       <li><strong>WebUI Suite:</strong> Embedded 30-day stateless session control panel with real-time AI Chat and 1-click self-updating.</li>
     </ul>

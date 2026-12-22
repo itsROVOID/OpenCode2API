@@ -4,6 +4,8 @@ import {
   DEFAULT_AAAA_POOL,
   buildEdgeFetchInit,
   createLaneIdentity,
+  isValidIPv6Literal,
+  mergeEdgePools,
   normalizePrefix64,
   resolveEdgePool,
 } from "../src/unlimited/lane.js";
@@ -100,6 +102,29 @@ describe("unlimited lane (zen-lane)", () => {
       resolveOverride: "2606:4700:10::ac42:ad95",
     });
   });
+
+  it("default pool spans thousands of distinct valid /64 prefixes", () => {
+    const prefixes = new Set<string>();
+    for (const edge of DEFAULT_AAAA_POOL) {
+      assert.equal(isValidIPv6Literal(edge), true, `${edge} must be a valid IPv6 literal`);
+      prefixes.add(normalizePrefix64(edge));
+    }
+    assert.equal(prefixes.size, DEFAULT_AAAA_POOL.length, "every pool edge must have a unique /64");
+    assert.ok(DEFAULT_AAAA_POOL.length >= 1000, `expected a wide pool, got ${DEFAULT_AAAA_POOL.length}`);
+    assert.equal(DEFAULT_AAAA_POOL[0], "2606:4700:10::ac42:ad95");
+  });
+
+  it("mergeEdgePools keeps the canonical edges first, dedupes by /64, and drops malformed values", () => {
+    const merged = mergeEdgePools(
+      ["2606:4700::6812:b42", "2a06:98c0::/112b0c:1", "2606:4700::6812:a42"],
+      ["2606:4700:10::ac42:ad95", "2400:cb00:0:0::1"],
+    );
+    assert.deepEqual(merged, [
+      "2606:4700::6812:b42",
+      "2606:4700:10::ac42:ad95",
+      "2400:cb00:0:0::1",
+    ]);
+  });
 });
 
 describe("unlimited guard (zen-guard & zen-hop)", () => {
@@ -136,7 +161,7 @@ describe("unlimited guard (zen-guard & zen-hop)", () => {
     assert.equal(isQuotaWall(400, '{"error":"model is required"}'), false);
   });
 
-  it("blacklists /64 blocks, detects burned addresses in same /64, and caps at 200", () => {
+  it("blacklists /64 blocks, detects burned addresses in same /64, and caps at BLACKLIST_MAX", () => {
     // Arrange
     const guard = new UnlimitedGuard(["2606:4700:10::ac42:ad95", "2a09:bac5:100:200::1"]);
 
@@ -147,11 +172,17 @@ describe("unlimited guard (zen-guard & zen-hop)", () => {
     assert.equal(guard.isBurnt("2606:4700:10::9999:1111"), true);
     assert.equal(guard.isBurnt("2a09:bac5:100:200::2"), false);
 
-    // Cap at BLACKLIST_MAX (200)
-    for (let i = 0; i < 250; i += 1) {
-      guard.blacklistAdd(`2a09:bac5:${i.toString(16)}:1::1`);
-    }
-    assert.equal(guard.snapshot().blacklist.length, BLACKLIST_MAX);
+    // Cap at BLACKLIST_MAX: pre-fill the internal list at capacity, then add
+    // one more prefix and confirm the oldest entry is dropped.
+    const internal = guard as unknown as { blacklist: string[] };
+    internal.blacklist = Array.from(
+      { length: BLACKLIST_MAX },
+      (_, i) => `2a09:bac5:${i.toString(16)}:2`,
+    );
+    guard.blacklistAdd("2606:4700:10::ac42:ad95");
+    const snapshot = guard.snapshot();
+    assert.equal(snapshot.blacklist.length, BLACKLIST_MAX);
+    assert.equal(snapshot.blacklist.includes("2a09:bac5:0:2"), false);
   });
 
   it("recycles oldest /64 block when every block in pool is blacklisted", () => {
@@ -202,8 +233,8 @@ describe("unlimited guard (zen-guard & zen-hop)", () => {
     });
 
     // Assert
-    // One hop per distinct /64 prefix in the default pool.
-    assert.equal(MAX_HOP_TRIES, DEFAULT_AAAA_POOL.length);
+    // The default edge pool is far larger than the per-request hop budget.
+    assert.ok(DEFAULT_AAAA_POOL.length >= MAX_HOP_TRIES);
     assert.equal(calls, 3);
     assert.equal(result.value, "ok");
     assert.equal(guard.snapshot().hops, 2);

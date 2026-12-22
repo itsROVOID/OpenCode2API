@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Protocol } from "../types/config.js";
 import { isPlainObject, sliceAt, stringAt } from "../protocol/json-util.js";
 import { formatModelEntry } from "../proxy/model-discovery.js";
-import { buildDoctorReport, resolveEdgePool } from "../unlimited/index.js";
+import { buildDoctorReport, mergeEdgePools, resolveEdgePool } from "../unlimited/index.js";
 import { RequestDispatcher, type RouteContext } from "./dispatcher.js";
 import { serverKeyScope, type Gateway } from "./gateway.js";
 
@@ -64,7 +64,7 @@ async function handleUnlimitedDoctor(
   gateway: Gateway,
 ): Promise<void> {
   const guard = gateway.runner.guard;
-  const pool = await resolveEdgePool();
+  const pool = mergeEdgePools(await resolveEdgePool());
   guard.setPool(pool);
   const report = await buildDoctorReport(guard, fetch, "node");
   writeJSON(context.response, 200, report);
@@ -77,7 +77,7 @@ async function handleUnlimitedHop(
 ): Promise<void> {
   const guard = gateway.runner.guard;
   const oldEdge = guard.current().edge;
-  const pool = await resolveEdgePool();
+  const pool = mergeEdgePools(await resolveEdgePool());
   guard.setPool(pool);
   const rotated = guard.hop(pool, true);
   const snap = guard.snapshot();

@@ -12,6 +12,7 @@ import {
   computeJitteredWaitMs,
   hasMultimodalContent,
   isQuotaWall,
+  mergeEdgePools,
   normalizeUnlimitedResponse,
   resolveEdgePool,
   type DoctorReport,
@@ -63,7 +64,7 @@ export async function handleWorkerDoctor(
   fetchImpl: typeof fetch = fetch,
 ): Promise<DoctorReport> {
   const guard = getWorkerGuard();
-  const pool = await resolveEdgePool(fetchImpl);
+  const pool = mergeEdgePools(await resolveEdgePool(fetchImpl));
   guard.setPool(pool);
   return buildDoctorReport(guard, fetchImpl, "cloudflare-worker");
 }
@@ -73,7 +74,7 @@ export async function handleWorkerHop(
 ): Promise<HopResponse> {
   const guard = getWorkerGuard();
   const oldEdge = guard.current().edge;
-  const pool = await resolveEdgePool(fetchImpl);
+  const pool = mergeEdgePools(await resolveEdgePool(fetchImpl));
   guard.setPool(pool);
   const rotated = guard.hop(pool, true);
   const snap = guard.snapshot();

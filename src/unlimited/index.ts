@@ -2,6 +2,8 @@ export {
   DEFAULT_AAAA_POOL,
   buildEdgeFetchInit,
   createLaneIdentity,
+  isValidIPv6Literal,
+  mergeEdgePools,
   normalizePrefix64,
   resolveEdgePool,
   type LaneIdentity,

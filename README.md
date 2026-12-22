@@ -75,7 +75,7 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
 | --- | --- | --- |
 | **Protocol Coverage** | OpenAI `/v1/chat/completions` only | **Triple Protocol:** Native OpenAI Chat, `/v1/responses` (reasoning/streams), and native **Anthropic `/v1/messages`** |
 | **Runtime Footprint** | Requires global Node.js + OpenCode CLI subprocess | Single self-contained binary, 1-command Docker / npm, or zero-local-dependency Cloudflare Worker bundle |
-| **Rate Limits & 429s** | Dies when anonymous IP quota hits | Automatic key pooling, exponential cooldown circuit breakers, and DoH IPv6 edge pool rotation across 12 distinct `/64` prefixes |
+| **Rate Limits & 429s** | Dies when anonymous IP quota hits | Automatic key pooling, exponential cooldown circuit breakers, and DoH IPv6 edge pool rotation across 7,000+ distinct `/64` prefixes |
 | **Tool Calling & Streaming** | Often breaks on SSE or tool schemas | Full native tool-call translation, structured reasoning tokens, and first-event SSE timeout protection |
 | **Context Window Preservation** | Truncates to 200k/256k | Auto-detects and preserves full **1,000,000 token context windows** without down-tiering |
 | **Control Plane** | None (headless terminal logs) | Full-featured Control WebUI & AI Chat Suite with Light/Dark themes, file preview, metrics, and one-click self-updating |
@@ -110,7 +110,7 @@ If you are looking to plug OpenCode Zen and Go models into **Cursor, Claude Code
 - **Protocol-Native Routing**: A request is sent in the upstream's own protocol, so no conversion happens on the hot path unless the client asked for a different one.
 - **Key Rotation & Cooldown**: A 401, 403 or 429 rotates to the next key of the tier; the failing key is cooled down with an exponential backoff, and a non-retryable 4xx leaves the tier immediately.
 - **OpenCode Self-Healing & Quota Bypass**:
-  - **OpenCode Unlimited Lane**: Discovers live Cloudflare `AAAA` edge pools via DoH (`1.1.1.1/dns-query`), steers Worker subrequests with `cf.resolveOverride`, rotates device/session/project identities on `QuotaExceeded` / `429` walls (up to 12 hops, one per distinct `/64` prefix), and blacklists burned `/64` prefixes. Group aliases (`auto`, `sota`) resolve to OpenCode free models; the chain never switches provider.
+  - **OpenCode Unlimited Lane**: Discovers live Cloudflare `AAAA` edge pools via DoH (`1.1.1.1/dns-query`), steers Worker subrequests with `cf.resolveOverride`, rotates device/session/project identities on `QuotaExceeded` / `429` walls (up to 12 hops per request), and blacklists burned `/64` prefixes. The default edge pool spans 7,000+ distinct `/64` prefixes derived from Cloudflare's published IPv6 ranges, so successive requests keep claiming fresh daily counters. Group aliases (`auto`, `sota`) resolve to OpenCode free models; the chain never switches provider.
 - **Full SSE Streaming**: Reasoning deltas, tool call arguments and the usage report survive the trip, and a non-streaming client gets the same answer collapsed back into one document.
 - **Complete Vector Branding Suite**: Parametric SVG logo marks, favicons, Apple touch icons, PWA icons, 1200x630 banner, and full OpenGraph/Twitter SEO metadata.
 - **Modern Toolchains & Quality**:
@@ -729,7 +729,7 @@ Incoming Client Request
 ```
 
 1. **OpenCode v2.2.5 Direct Lane (`zen-lane` & `zen-guard`)**:
-   - **Live DoH Edge Pool**: Resolves live `AAAA` records for `opencode.ai` via Cloudflare DNS-over-HTTPS (`1.1.1.1/dns-query`), falling back to a pool of verified Cloudflare IPv6 edges spanning 12 distinct `/64` prefixes. On Cloudflare Workers, subrequests are steered directly via `cf.resolveOverride`.
+   - **Live DoH Edge Pool**: Resolves live `AAAA` records for `opencode.ai` via Cloudflare DNS-over-HTTPS (`1.1.1.1/dns-query`) and merges them with a wide pool of Cloudflare IPv6 edges spanning 7,000+ distinct `/64` prefixes (generated from Cloudflare's published ranges in `src/unlimited/lane.ts`). On Cloudflare Workers, subrequests are steered directly via `cf.resolveOverride`.
    - **Self-Healing Auto-Hop**: When an upstream request hits a `429`, `403 FreeTierError`, or body containing `QuotaExceeded` / `Free usage limit reached`, the guard normalizes the edge to its `/64` prefix, blacklists it, generates a fresh device identity (`ses_`, `msg_`, 40-hex `project`, 32-hex `machineId`), and retries with a new edge (up to `12` hops transparently — one per `/64` prefix).
    - **Oldest-Block Recycling**: Blacklists up to 200 `/64` blocks. If all edges are blacklisted, it recycles the oldest block to prevent starvation.
 2. **No Cross-Provider Failure**: The chain never switches the selected OpenCode model or provider; group aliases (`auto`, `sota`) resolve to OpenCode native free models.

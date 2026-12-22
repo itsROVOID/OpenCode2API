@@ -8,7 +8,9 @@ import {
 // Constants from scripts/zen-guard.sh.
 export const COOLDOWN_SECONDS = 75;
 export const MAX_HOP_TRIES = 12;
-export const BLACKLIST_MAX = 200;
+// Large enough to cover the whole default edge pool (7,169 distinct /64
+// prefixes) before oldest-block recycling starts.
+export const BLACKLIST_MAX = 8192;
 
 // GuardSnapshot describes the current state of the self-healing guard.
 export interface GuardSnapshot {
@@ -135,7 +137,9 @@ export class UnlimitedGuard {
         : this.pool;
     let chosen = "";
     let tries = 0;
-    while (tries < MAX_HOP_TRIES) {
+    // Scan the entire pool (not just the per-request retry budget) before
+    // falling back to oldest-block recycling.
+    while (tries < effectivePool.length) {
       const candidate =
         effectivePool[(this.hops + tries) % effectivePool.length] ??
         DEFAULT_AAAA_POOL[0];

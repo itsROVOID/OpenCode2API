@@ -6,26 +6,53 @@ import {
 } from "../protocol/identity.js";
 import { randomBytes, sha256Bytes, toHex } from "../protocol/sha256.js";
 
-// Verified Cloudflare IPv6 edge literals for opencode.ai (from zen-lane.sh).
-// The pool now spans the distinct /64 prefixes that Cloudflare announces, so
-// each hop targets a separate daily free-tier counter instead of reusing one
-// block. The first entry is still the canonical default edge.
+// Cloudflare's published IPv6 ranges (https://api.cloudflare.com/client/v4/ips).
+// 2a06:98c0::/29 is listed as its eight constituent /32 blocks so every base
+// entry below is a /32. Each /32 expands to thousands of distinct /64 prefixes;
+// the pool enumerates a wide slice so every auto-hop can land on a fresh
+// per-egress-IP daily free-tier counter instead of reusing one block.
+const CLOUDFLARE_IPV6_BASE32 = [
+  "2400:cb00",
+  "2606:4700",
+  "2803:f800",
+  "2405:b500",
+  "2405:8100",
+  "2a06:98c0",
+  "2a06:98c1",
+  "2a06:98c2",
+  "2a06:98c3",
+  "2a06:98c4",
+  "2a06:98c5",
+  "2a06:98c6",
+  "2a06:98c7",
+  "2c0f:f248",
+] as const;
+
+// Distinct /64 prefixes generated per /32 block (the ceiling is 65,536).
+// 512 across 14 blocks yields 7,168 distinct /64 prefixes in the default pool.
+const PREFIXES_PER_BASE32 = 512;
+
+// generateCloudflareEdgePool emits valid IPv6 literals, one per distinct /64
+// prefix, spread across Cloudflare's announced network ranges.
+function generateCloudflareEdgePool(): string[] {
+  const edges: string[] = [];
+  for (const base of CLOUDFLARE_IPV6_BASE32) {
+    for (let i = 0; i < PREFIXES_PER_BASE32; i += 1) {
+      const hextet3 = (i >> 8).toString(16);
+      const hextet4 = (i & 0xff).toString(16);
+      edges.push(`${base}:${hextet3}:${hextet4}::1`);
+    }
+  }
+  return edges;
+}
+
+// Verified Cloudflare IPv6 edge literal for opencode.ai (from zen-lane.sh).
+// It stays first as the canonical default edge; the rest of the pool spans
+// thousands of distinct /64 prefixes so each hop targets a separate daily
+// free-tier counter.
 export const DEFAULT_AAAA_POOL = [
   "2606:4700:10::ac42:ad95",
-  "2a06:98c0::/112b0c:1",
-  "2405:b500::1234abcd:1",
-  "2400:cb00::/1234abcd:1",
-  "2803:f800::/1234abcd:1",
-  "2c0f:f248::/1234abcd:1",
-  // Expanded /64 prefix list so each hop can claim a separate daily free-tier
-  // counter instead of reusing one block. Cloudflare announces many distinct
-  // /64 ranges for opencode.ai; the first is still the canonical default edge.
-  "2c9b:a200::/1234abcd:1",
-  "2507:2e00::/1234abcd:1",
-  "2c6f:c4b0::/1234abcd:1",
-  "28d7:c9a0::/1234abcd:1",
-  "2b5f:9a10::/1234abcd:1",
-  "24de:b8a0::/1234abcd:1",
+  ...generateCloudflareEdgePool(),
 ] as const;
 
 const DOH_URL = "https://1.1.1.1/dns-query?name=opencode.ai&type=AAAA";
@@ -70,6 +97,44 @@ function expandIPv6Hextets(ipv6: string): string[] {
   const missing = Math.max(8 - (left.length + right.length), 0);
   const middle = new Array<string>(missing).fill("0");
   return [...left, ...middle, ...right];
+}
+
+// isValidIPv6Literal reports whether a value is a parseable IPv6 address
+// without a CIDR suffix or other trailing decoration.
+export function isValidIPv6Literal(value: string): boolean {
+  const trimmed = value.trim();
+  if (
+    !trimmed.includes(":") ||
+    !IPV6_HEX_COLON.test(trimmed) ||
+    trimmed.split("::").length > 2
+  ) {
+    return false;
+  }
+  return expandIPv6Hextets(trimmed).length === 8;
+}
+
+// mergeEdgePools returns the ordered union of the primary and fallback pools,
+// keeping the first occurrence of each distinct /64 prefix and dropping
+// malformed values, so a narrow DoH answer never shrinks the wide pool.
+export function mergeEdgePools(
+  primary: readonly string[],
+  fallback: readonly string[] = DEFAULT_AAAA_POOL,
+): string[] {
+  const merged: string[] = [];
+  const seenPrefixes = new Set<string>();
+  for (const raw of [...primary, ...fallback]) {
+    const edge = raw.trim();
+    if (!isValidIPv6Literal(edge)) {
+      continue;
+    }
+    const prefix = normalizePrefix64(edge);
+    if (prefix === "" || seenPrefixes.has(prefix)) {
+      continue;
+    }
+    seenPrefixes.add(prefix);
+    merged.push(edge);
+  }
+  return merged;
 }
 
 // resolveEdgePool resolves opencode.ai AAAA records over Cloudflare DoH
