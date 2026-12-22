@@ -10,6 +10,7 @@ import type { UpstreamAttemptRecord } from "../types/inference.js";
 import { keyDisplayId } from "../config/secrets.js";
 import { buildEdgeFetchInit } from "../unlimited/lane.js";
 import { parseRateLimitDelayMs } from "../unlimited/index.js";
+import { sendHttpsWithOpenCodeCiphers } from "./node-https.js";
 import {
   type UpstreamResponse,
 } from "./upstream-client.js";
@@ -98,6 +99,18 @@ export async function sendRequest(
     timeoutSeconds * 1000,
   );
   try {
+    // The OpenCode free-tier gate fingerprints the TLS cipher list. Node's
+    // global fetch cannot set per-request ciphers, so use node:https with the
+    // official CLI list. A patched global fetch (tests, custom transports) is
+    // still honoured as-is.
+    if (request.url.startsWith("https://") && globalThis.fetch === NATIVE_FETCH) {
+      return await sendHttpsWithOpenCodeCiphers(
+        request.url,
+        request.headers,
+        request.body,
+        controller.signal,
+      );
+    }
     const init = buildEdgeFetchInit(
       {
         method: "POST",
@@ -117,6 +130,8 @@ export async function sendRequest(
     clearTimeout(timer);
   }
 }
+
+const NATIVE_FETCH = globalThis.fetch;
 
 // shapeBody applies the upstream gate's request shaping to a body. The v1 lane
 // needs a read tool and the v2 lane the core tools.
