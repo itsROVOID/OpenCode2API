@@ -192,6 +192,7 @@ export class AttemptRunner {
       breaker: this.breaker,
       upstream: this.upstream,
       metrics: this.metrics,
+      logger: this.logger,
       timeoutSeconds: this.timeoutSeconds,
       protocol,
       body,

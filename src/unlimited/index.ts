@@ -43,4 +43,5 @@ export {
   parseRateLimitDelayMs,
   peekErrorBody,
   shouldProactivelyCooldown,
+  type BreakerFailureSnapshot,
 } from "./rate-limit.js";

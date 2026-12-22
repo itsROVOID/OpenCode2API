@@ -13360,6 +13360,7 @@ var MAX_COOLDOWN_MS = 3e5;
 var MAX_EXPLICIT_DELAY_MS = 36e5;
 var MAX_BOUNDED_WAIT_MS = 8e3;
 var BREAKER_MAX_ENTRIES = 256;
+var MAX_REPLAY_BODY_CHARS = 4096;
 function parseDurationMs(raw, nowMs) {
   const trimmed = raw.trim();
   if (trimmed === "" || trimmed.length > 128) {
@@ -13474,6 +13475,9 @@ var CandidateCircuitBreaker = class {
     }
     return Math.max(0, entry.cooldownUntil - nowMs);
   }
+  failureSnapshot(id) {
+    return this.entries.get(this.keyOf(id))?.lastFailure;
+  }
   recordSuccess(id, headers, nowMs = Date.now()) {
     const key = this.keyOf(id);
     if (shouldProactivelyCooldown(headers)) {
@@ -13483,7 +13487,7 @@ var CandidateCircuitBreaker = class {
     }
     this.entries.delete(key);
   }
-  recordFailure(id, _status, headers, bodyText = "", nowMs = Date.now()) {
+  recordFailure(id, status, headers, bodyText = "", nowMs = Date.now()) {
     const key = this.keyOf(id);
     const prev = this.entries.get(key);
     const failures = (prev?.failures ?? 0) + 1;
@@ -13492,8 +13496,13 @@ var CandidateCircuitBreaker = class {
       MAX_COOLDOWN_MS
     );
     const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
-    const delay = Math.max(expDelay, explicitDelay);
-    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
+    const delay = Math.min(Math.max(expDelay, explicitDelay), MAX_COOLDOWN_MS);
+    const body = bodyText.length > MAX_REPLAY_BODY_CHARS ? bodyText.slice(0, MAX_REPLAY_BODY_CHARS) : bodyText;
+    this.setEntry(key, {
+      failures,
+      cooldownUntil: nowMs + delay,
+      lastFailure: { status, body }
+    });
     return delay;
   }
   order(items, idOf, nowMs = Date.now()) {

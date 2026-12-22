@@ -9,7 +9,15 @@ const BREAKER_MAX_ENTRIES = 256;
 interface BreakerEntry {
   failures: number;
   cooldownUntil: number;
+  lastFailure?: { status: number; body: string } | undefined;
 }
+
+export interface BreakerFailureSnapshot {
+  readonly status: number;
+  readonly body: string;
+}
+
+const MAX_REPLAY_BODY_CHARS = 4096;
 
 // parseDurationMs parses Go/OpenAI-style reset durations (e.g. "1m30s", "500ms", "2s", "45").
 function parseDurationMs(raw: string, nowMs: number): number {
@@ -152,6 +160,10 @@ export class CandidateCircuitBreaker {
     return Math.max(0, entry.cooldownUntil - nowMs);
   }
 
+  failureSnapshot(id: string): BreakerFailureSnapshot | undefined {
+    return this.entries.get(this.keyOf(id))?.lastFailure;
+  }
+
   recordSuccess(id: string, headers?: Headers, nowMs: number = Date.now()): void {
     const key = this.keyOf(id);
     if (shouldProactivelyCooldown(headers)) {
@@ -164,7 +176,7 @@ export class CandidateCircuitBreaker {
 
   recordFailure(
     id: string,
-    _status: number,
+    status: number,
     headers?: Headers,
     bodyText = "",
     nowMs: number = Date.now(),
@@ -177,8 +189,19 @@ export class CandidateCircuitBreaker {
       MAX_COOLDOWN_MS,
     );
     const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
-    const delay = Math.max(expDelay, explicitDelay);
-    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
+    // Cap cached cooldowns so a long upstream reset window (e.g. a daily free
+    // quota) still probes again within minutes instead of fast-failing for an
+    // hour after the upstream quota has already recovered.
+    const delay = Math.min(Math.max(expDelay, explicitDelay), MAX_COOLDOWN_MS);
+    const body =
+      bodyText.length > MAX_REPLAY_BODY_CHARS
+        ? bodyText.slice(0, MAX_REPLAY_BODY_CHARS)
+        : bodyText;
+    this.setEntry(key, {
+      failures,
+      cooldownUntil: nowMs + delay,
+      lastFailure: { status, body },
+    });
     return delay;
   }
 

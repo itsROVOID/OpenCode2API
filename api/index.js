@@ -4867,6 +4867,7 @@ var MAX_COOLDOWN_MS = 3e5;
 var MAX_EXPLICIT_DELAY_MS = 36e5;
 var MAX_BOUNDED_WAIT_MS = 8e3;
 var BREAKER_MAX_ENTRIES = 256;
+var MAX_REPLAY_BODY_CHARS = 4096;
 function parseDurationMs(raw, nowMs) {
   const trimmed = raw.trim();
   if (trimmed === "" || trimmed.length > 128) {
@@ -4981,6 +4982,9 @@ var CandidateCircuitBreaker = class {
     }
     return Math.max(0, entry.cooldownUntil - nowMs);
   }
+  failureSnapshot(id) {
+    return this.entries.get(this.keyOf(id))?.lastFailure;
+  }
   recordSuccess(id, headers, nowMs = Date.now()) {
     const key = this.keyOf(id);
     if (shouldProactivelyCooldown(headers)) {
@@ -4990,7 +4994,7 @@ var CandidateCircuitBreaker = class {
     }
     this.entries.delete(key);
   }
-  recordFailure(id, _status, headers, bodyText = "", nowMs = Date.now()) {
+  recordFailure(id, status, headers, bodyText = "", nowMs = Date.now()) {
     const key = this.keyOf(id);
     const prev = this.entries.get(key);
     const failures = (prev?.failures ?? 0) + 1;
@@ -4999,8 +5003,13 @@ var CandidateCircuitBreaker = class {
       MAX_COOLDOWN_MS
     );
     const explicitDelay = parseRateLimitDelayMs(headers, bodyText, nowMs);
-    const delay = Math.max(expDelay, explicitDelay);
-    this.setEntry(key, { failures, cooldownUntil: nowMs + delay });
+    const delay = Math.min(Math.max(expDelay, explicitDelay), MAX_COOLDOWN_MS);
+    const body = bodyText.length > MAX_REPLAY_BODY_CHARS ? bodyText.slice(0, MAX_REPLAY_BODY_CHARS) : bodyText;
+    this.setEntry(key, {
+      failures,
+      cooldownUntil: nowMs + delay,
+      lastFailure: { status, body }
+    });
     return delay;
   }
   order(items, idOf, nowMs = Date.now()) {
@@ -5384,7 +5393,25 @@ var ANONYMOUS_CREDENTIAL = "public";
 
 // src/proxy/anonymous-lane.ts
 var sleep = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
-function buildCooldownResponse(retryAfterSec) {
+function buildCooldownResponse(retryAfterSec, failure) {
+  const isQuotaBody = /FreeUsageLimitError|GoUsageLimitError|rate_limit_error/i.test(failure?.body ?? "");
+  if (failure !== void 0 && failure.body.trim() !== "" && (failure.status === 429 || isQuotaBody)) {
+    const bytes2 = new TextEncoder().encode(failure.body);
+    const trimmed = failure.body.trimStart();
+    const contentType = trimmed.startsWith("{") || trimmed.startsWith("[") ? "application/json" : "text/plain; charset=utf-8";
+    return {
+      status: 429,
+      headers: new Headers({
+        "Content-Type": contentType,
+        "Retry-After": String(retryAfterSec)
+      }),
+      stream: {
+        async *[Symbol.asyncIterator]() {
+          yield bytes2;
+        }
+      }
+    };
+  }
   const bytes = new TextEncoder().encode(
     JSON.stringify({
       error: {
@@ -5461,8 +5488,22 @@ async function runAnonymousLane(params) {
   if (ready.length === 0) {
     const earliest = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
     if (earliest > MAX_BOUNDED_WAIT_MS) {
+      const retryAfterSec = Math.max(1, Math.ceil(earliest / 1e3));
+      const cooling = [...rawCandidates].sort(
+        (a, b) => params.breaker.remainingMs(a.id) - params.breaker.remainingMs(b.id)
+      )[0];
+      const failure = cooling !== void 0 ? params.breaker.failureSnapshot(cooling.id) : void 0;
+      params.logger?.warn("anonymous lane cooldown active", "upstream", {
+        event: "anonymous_lane_cooldown",
+        request_id: params.requestID,
+        model: params.model,
+        retry_after_s: retryAfterSec,
+        candidates: rawCandidates.length,
+        upstream_status: failure?.status ?? 0,
+        upstream_kind: failure?.body ? /FreeUsageLimitError|GoUsageLimitError|rate_limit_error/.exec(failure.body)?.[0] ?? "unknown" : "unknown"
+      });
       return {
-        response: buildCooldownResponse(Math.max(1, Math.ceil(earliest / 1e3))),
+        response: buildCooldownResponse(retryAfterSec, failure),
         error: void 0,
         attempts: 0,
         records: [],
@@ -5485,6 +5526,7 @@ async function runAnonymousLane(params) {
   let attempts = 0;
   let nonQuotaRotations = 0;
   const failedCandidates = /* @__PURE__ */ new Set();
+  let loggedFailure = false;
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
     const candidate = attemptList.length > 0 ? attemptList[(hopAttempt - 1) % attemptList.length] : void 0;
@@ -5528,6 +5570,25 @@ async function runAnonymousLane(params) {
     if (shouldCooldown && !failedCandidates.has(candidate.id)) {
       failedCandidates.add(candidate.id);
       params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+    }
+    if (!loggedFailure) {
+      loggedFailure = true;
+      params.logger?.warn("anonymous upstream attempt failed", "upstream", {
+        event: "anonymous_attempt_failed",
+        request_id: params.requestID,
+        model: params.model,
+        candidate: candidate.baseURL,
+        edge: lane.edge,
+        status,
+        quota_wall: quotaHit,
+        retry_after_ms: parseRateLimitDelayMs(
+          updatedResult.response?.headers,
+          errorBody
+        ),
+        cooldown_ms: params.breaker.remainingMs(candidate.id),
+        error: updatedResult.error?.message,
+        body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300)
+      });
     }
     let rotateNonQuota = false;
     if (!quotaHit && (shouldCooldown || status === 400)) {
@@ -5711,6 +5772,7 @@ var AttemptRunner = class {
       breaker: this.breaker,
       upstream: this.upstream,
       metrics: this.metrics,
+      logger: this.logger,
       timeoutSeconds: this.timeoutSeconds,
       protocol,
       body,

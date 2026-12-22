@@ -186,10 +186,10 @@ export function applyPlatformEnv(
   }
   const webuiPassword = env["ADMIN_PASSWORD"] ?? env["WEBUI_PASSWORD"];
   if (webuiPassword !== undefined && webuiPassword !== "") {
+    const { password_hash: _previousHash, ...webui } = result.webui;
     result.webui = {
-      ...result.webui,
+      ...webui,
       password: webuiPassword,
-      password_hash: undefined,
     };
   }
   return result;

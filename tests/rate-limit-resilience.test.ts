@@ -438,6 +438,67 @@ describe("rate-limit resilience (RED regression suite)", () => {
     }
   });
 
+  it("runAnonymous replays the last upstream quota error instead of a synthetic cooldown during a long cooldown", async () => {
+    const cfg = cloneConfig(DEFAULT_CONFIG);
+    cfg.anonymous = true;
+    cfg.zen_keys = [];
+    cfg.go_keys = [];
+    const gateway = new Gateway(cfg);
+    let call = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      call += 1;
+      return new Response(
+        '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}',
+        {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "4171" },
+        },
+      );
+    }) as typeof fetch;
+
+    try {
+      const ids = createLaneIdentity("gw").ids;
+      const body = JSON.stringify({
+        model: "deepseek-v4.1-flash-free",
+        messages: [{ role: "user", content: "hi" }],
+      });
+      const first = await gateway.runner.runAnonymous(
+        "chat",
+        body,
+        ids,
+        "req_render_1",
+        "deepseek-v4.1-flash-free",
+      );
+      assert.equal(first.response?.status, 429);
+      const callsAfterFirst = call;
+
+      const second = await gateway.runner.runAnonymous(
+        "chat",
+        body,
+        ids,
+        "req_render_2",
+        "deepseek-v4.1-flash-free",
+      );
+      assert.equal(call, callsAfterFirst, "a long cooldown must still fast-fail");
+      assert.equal(second.response?.status, 429);
+      const text = await new Response(second.response?.stream as unknown as ReadableStream).text();
+      assert.match(
+        text,
+        /FreeUsageLimitError|Free usage limit reached/,
+        `expected the real upstream quota error, got: ${text}`,
+      );
+      assert.doesNotMatch(text, /Upstream rate limit cooldown active/);
+      const retryAfter = Number(second.response?.headers.get("retry-after") ?? "0");
+      assert.ok(
+        retryAfter > 0 && retryAfter <= 300,
+        `expected Retry-After in (0, 300], got ${retryAfter}`,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("AttemptRunner.runTier tries each key once and fast-fails during long cooldown", async () => {
     const cfg = cloneConfig(DEFAULT_CONFIG);
     cfg.zen_keys = ["sk-zen-single-key"];

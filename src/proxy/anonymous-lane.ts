@@ -1,6 +1,7 @@
 import type { Protocol } from "../types/config.js";
 import type { RequestIDs } from "../protocol/identity.js";
 import type { Metrics } from "../telemetry/metrics.js";
+import type { Logger } from "../telemetry/logger.js";
 import type { UpstreamAttemptRecord } from "../types/inference.js";
 import {
   CandidateCircuitBreaker,
@@ -9,7 +10,9 @@ import {
   UnlimitedGuard,
   computeJitteredWaitMs,
   isQuotaWall,
+  parseRateLimitDelayMs,
   peekErrorBody,
+  type BreakerFailureSnapshot,
 } from "../unlimited/index.js";
 import { ANONYMOUS_CREDENTIAL, type UpstreamResponse } from "./upstream-client.js";
 import {
@@ -28,7 +31,39 @@ type AnonCandidate = { kind: "opencode"; id: string; baseURL: string };
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-export function buildCooldownResponse(retryAfterSec: number): UpstreamResponse {
+export function buildCooldownResponse(
+  retryAfterSec: number,
+  failure?: BreakerFailureSnapshot,
+): UpstreamResponse {
+  // Replay the upstream quota body when the breaker cached one. A synthetic
+  // "cooldown active" message hides whether the upstream free quota, an API
+  // key, or a network fault caused the failure and makes recovery opaque.
+  const isQuotaBody =
+    /FreeUsageLimitError|GoUsageLimitError|rate_limit_error/i.test(failure?.body ?? "");
+  if (
+    failure !== undefined &&
+    failure.body.trim() !== "" &&
+    (failure.status === 429 || isQuotaBody)
+  ) {
+    const bytes = new TextEncoder().encode(failure.body);
+    const trimmed = failure.body.trimStart();
+    const contentType =
+      trimmed.startsWith("{") || trimmed.startsWith("[")
+        ? "application/json"
+        : "text/plain; charset=utf-8";
+    return {
+      status: 429,
+      headers: new Headers({
+        "Content-Type": contentType,
+        "Retry-After": String(retryAfterSec),
+      }),
+      stream: {
+        async *[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+          yield bytes;
+        },
+      },
+    };
+  }
   const bytes = new TextEncoder().encode(
     JSON.stringify({
       error: {
@@ -112,6 +147,7 @@ export async function runAnonymousLane(params: {
   breaker: CandidateCircuitBreaker;
   upstream: UpstreamLanes;
   metrics: Metrics;
+  logger?: Logger | undefined;
   timeoutSeconds: number;
   protocol: Protocol;
   body: string;
@@ -132,8 +168,25 @@ export async function runAnonymousLane(params: {
   if (ready.length === 0) {
     const earliest = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
     if (earliest > MAX_BOUNDED_WAIT_MS) {
+      const retryAfterSec = Math.max(1, Math.ceil(earliest / 1000));
+      const cooling = [...rawCandidates].sort(
+        (a, b) => params.breaker.remainingMs(a.id) - params.breaker.remainingMs(b.id),
+      )[0];
+      const failure =
+        cooling !== undefined ? params.breaker.failureSnapshot(cooling.id) : undefined;
+      params.logger?.warn("anonymous lane cooldown active", "upstream", {
+        event: "anonymous_lane_cooldown",
+        request_id: params.requestID,
+        model: params.model,
+        retry_after_s: retryAfterSec,
+        candidates: rawCandidates.length,
+        upstream_status: failure?.status ?? 0,
+        upstream_kind: failure?.body
+          ? (/FreeUsageLimitError|GoUsageLimitError|rate_limit_error/.exec(failure.body)?.[0] ?? "unknown")
+          : "unknown",
+      });
       return {
-        response: buildCooldownResponse(Math.max(1, Math.ceil(earliest / 1000))),
+        response: buildCooldownResponse(retryAfterSec, failure),
         error: undefined,
         attempts: 0,
         records: [],
@@ -157,6 +210,7 @@ export async function runAnonymousLane(params: {
   let attempts = 0;
   let nonQuotaRotations = 0;
   const failedCandidates = new Set<string>();
+  let loggedFailure = false;
 
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
@@ -216,6 +270,25 @@ export async function runAnonymousLane(params: {
     if (shouldCooldown && !failedCandidates.has(candidate.id)) {
       failedCandidates.add(candidate.id);
       params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+    }
+    if (!loggedFailure) {
+      loggedFailure = true;
+      params.logger?.warn("anonymous upstream attempt failed", "upstream", {
+        event: "anonymous_attempt_failed",
+        request_id: params.requestID,
+        model: params.model,
+        candidate: candidate.baseURL,
+        edge: lane.edge,
+        status,
+        quota_wall: quotaHit,
+        retry_after_ms: parseRateLimitDelayMs(
+          updatedResult.response?.headers,
+          errorBody,
+        ),
+        cooldown_ms: params.breaker.remainingMs(candidate.id),
+        error: updatedResult.error?.message,
+        body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300),
+      });
     }
     // Only a quota wall warrants the full fresh-/64 hop budget and blacklists
     // the current edge. Non-quota retryable errors (e.g. 400 context length)
