@@ -51,16 +51,23 @@ function positiveInt(raw: string | undefined, fallback: number, max = 100_000): 
 
 export function relayConfigFromEnv(
   env: Record<string, string | undefined> = process.env,
+  tokenOverride?: string,
 ): RelayServerConfig {
   const maxConcurrency = positiveInt(env["RELAY_MAX_CONCURRENCY"], 64, 4096);
   const allowedHosts = (env["RELAY_ALLOWED_HOSTS"] ?? "opencode.ai")
     .split(",")
     .map((host) => host.trim().toLowerCase())
     .filter((host) => host !== "");
+  const servicePort = env["PORT"]?.trim();
+  const relayPortSet = env["RELAY_PORT"]?.trim() !== undefined && env["RELAY_PORT"]?.trim() !== "";
+  const defaultHost = servicePort !== undefined && servicePort !== "" && !relayPortSet
+    ? "0.0.0.0"
+    : "127.0.0.1";
+  const token = (tokenOverride ?? env["RELAY_AUTH_TOKEN"] ?? env["RELAY_TOKEN"] ?? "").trim();
   return {
-    host: (env["RELAY_HOST"] ?? "127.0.0.1").trim() || "127.0.0.1",
-    port: positiveInt(env["RELAY_PORT"], 8090),
-    token: (env["RELAY_AUTH_TOKEN"] ?? env["RELAY_TOKEN"] ?? "").trim(),
+    host: (env["RELAY_HOST"] ?? env["HOST"] ?? defaultHost).trim() || defaultHost,
+    port: positiveInt(env["RELAY_PORT"] ?? servicePort, 8090),
+    token,
     allowedHosts: allowedHosts.length > 0 ? allowedHosts : ["opencode.ai"],
     maxConcurrency,
     maxQueue: positiveInt(env["RELAY_MAX_QUEUE"], 512, 100_000),
@@ -302,10 +309,15 @@ function responseHeaders(
   return headers;
 }
 
-export function createRelayServer(
+export interface RelayHandler {
+  (request: IncomingMessage, response: ServerResponse): void;
+  close(): void;
+}
+
+export function createRelayHandler(
   overrides: Partial<RelayServerConfig> = {},
   deps: RelayServerDeps = {},
-): Server {
+): RelayHandler {
   const config: RelayServerConfig = { ...DEFAULT_RELAY_CONFIG, ...overrides };
   const agent = new HttpsAgent({
     keepAlive: true,
@@ -419,7 +431,7 @@ export function createRelayServer(
     }
   }
 
-  const server = createServer((request, response) => {
+  const handler = ((request: IncomingMessage, response: ServerResponse) => {
     void handle(request, response).catch(() => {
       if (!response.headersSent) {
         writeJson(response, 500, { error: { message: "internal relay error", type: "server_error" } });
@@ -427,9 +439,21 @@ export function createRelayServer(
         response.destroy();
       }
     });
-  });
-  server.on("close", () => {
+  }) as RelayHandler;
+  handler.close = () => {
     agent.destroy();
+  };
+  return handler;
+}
+
+export function createRelayServer(
+  overrides: Partial<RelayServerConfig> = {},
+  deps: RelayServerDeps = {},
+): Server {
+  const handler = createRelayHandler(overrides, deps);
+  const server = createServer(handler);
+  server.on("close", () => {
+    handler.close();
   });
   return server;
 }

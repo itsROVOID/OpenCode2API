@@ -189,12 +189,22 @@ export async function readBody(request: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-// startServer starts the API server and returns it.
+// startServer starts the API server and returns it. When a relay handler is
+// mounted, /relay/* is served by the relay and every other path by the API
+// dispatcher on the same port and process.
 export function startServer(
   dispatcher: RequestDispatcher,
   listen: string,
+  options: {
+    relay?: (request: IncomingMessage, response: ServerResponse) => void;
+  } = {},
 ): Promise<Server> {
   const server = createServer((request, response) => {
+    const path = (request.url ?? "").split("?")[0] ?? "";
+    if (options.relay !== undefined && path.startsWith("/relay/")) {
+      options.relay(request, response);
+      return;
+    }
     void dispatcher.dispatch(request, response);
   });
   return new Promise((resolve, reject) => {

@@ -35,6 +35,9 @@
   - [Method 2: Built Release](#method-2-built-release)
   - [Method 3: Cloudflare Workers (Serverless)](#method-3-cloudflare-workers-serverless)
   - [Method 4: Docker & Self-Hosted (Coolify / Dokploy / Zeabur)](#method-4-docker--self-hosted-coolify--dokploy--zeabur)
+  - [Method 5: Vercel (Proxy + Relay, one deployment)](#method-5-vercel-proxy--relay-one-deployment)
+  - [Method 6: Render Blueprint (Proxy, Relay, or Combined)](#method-6-render-blueprint-proxy-relay-or-combined)
+  - [Method 7: Linux systemd (Proxy, Relay, or Both at once)](#method-7-linux-systemd-proxy-relay-or-both-at-once)
 - [Model Catalog & Aliases](#model-catalog--aliases)
 - [Client Integration](#client-integration)
 - [Architecture & Structure](#architecture--structure)
@@ -372,6 +375,52 @@ services:
       - API_KEY=sk-your-client-key # Optional bearer token for clients
     restart: unless-stopped
 ```
+
+### Method 5: Vercel (Proxy + Relay, one deployment)
+
+This repo ships a native Vercel Node function at `api/index.js` bundled from `src/platform/vercel.ts`, plus `vercel.json` rewriting every path to it. Configuration is environment-only (no `config.json` needed); both the Proxy API and the Relay (`/relay/opencode`) are served from the same function.
+
+1. Import the repository into Vercel (Framework preset: **Other**).
+2. Add Environment Variables (Production):
+   - `API_KEY` — client bearer key (optional but recommended)
+   - `ANONYMOUS=true` for the free lane, or `OPENCODE_ZEN_KEYS` / `OPENCODE_GO_KEYS` for keyed tiers
+   - `RELAY_AUTH_TOKEN` — secret for `/relay/opencode` (optional; required if you expose the relay)
+   - `WEBUI_ENABLED=false`, `LOG_LEVEL=info`, `UPSTREAM_*` as needed
+3. Deploy. Endpoints: `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/models`, `/healthz`, and `/relay/opencode` + `/relay/health`.
+4. Point a Cloudflare Worker at it with `UPSTREAM_RELAY=https://<your-vercel-domain>` (base URL auto-appends `/relay/opencode`) and the same `UPSTREAM_RELAY_TOKEN`.
+
+Note: Vercel Functions have plan-dependent execution-duration limits; streaming works, but for very long SSE completions or high free-lane throughput prefer a VPS/Render combined service. Rebuild `api/index.js` with `npm run build` after source changes (CI/build step should run `npm run build` if deploying from git).
+
+### Method 6: Render Blueprint (Proxy, Relay, or Combined)
+
+[`render.yaml`](./render.yaml) defines three ready-to-deploy Render Web Services (Node runtime, `PORT` auto-detected):
+
+| Service | Start command | Purpose |
+|---|---|---|
+| `opencode2api-proxy` | `node dist/cli.js start` | Proxy API only |
+| `opencode2api-relay` | `node dist/cli.js relay` | Standalone TLS relay (`/relay/opencode`, health `/relay/health`) |
+| `opencode2api-all` | `node dist/cli.js both` | Proxy + Relay on one port (health `/healthz`) |
+
+In Render: **New → Blueprint**, select this repository, and fill the `sync: false` secrets (`API_KEY`, `OPENCODE_ZEN_KEYS`, `OPENCODE_GO_KEYS`, `RELAY_AUTH_TOKEN`). Delete services you do not need from `render.yaml` before deploying. `PORT` is honored by both Proxy and Relay automatically; `WEBUI_ENABLED=false` is set because Render exposes one port per service. Free Render services spin down after idle periods.
+
+### Method 7: Linux systemd (Proxy, Relay, or Both at once)
+
+Native Linux systemd units and an installer live in [`deploy/linux`](./deploy/linux):
+
+```bash
+# from a repo checkout, as root
+sudo ./deploy/linux/install.sh --mode both --port 8080
+# or: --mode proxy | --mode relay --relay-port 8090
+```
+
+The installer builds `dist/cli.js`, installs it to `/opt/opencode2api/opencode2api-proxy.js`, creates the `opencode2api` system user, writes secret env files under `/etc/opencode2api/`, installs the matching unit (`opencode2api-proxy.service`, `opencode2api-relay.service`, or `opencode2api-both.service`), and enables it with `systemctl`. Options: `--prefix`, `--config-dir`, `--state-dir`, `--user`, `--host`, `--port`, `--relay-port`, `--token`, `--skip-build`.
+
+Modes:
+- **proxy** — API daemon on `:8080` (API only by default; set `WEBUI_ENABLED=true` and `WEBUI_PORT` in `/etc/opencode2api/proxy.env` if wanted).
+- **relay** — TLS relay on `:8090` (`/relay/opencode`, `/relay/health`).
+- **both** — Proxy + Relay on one port (`/v1/*` and `/relay/*`); set `UPSTREAM_RELAY=http://your-host:8080` on a Worker.
+
+On a VPS without systemd (or manually), the same combined mode is just `node dist/cli.js both --port 8080` or `npm run both`; `start --with-relay` / `ENABLE_RELAY=true` also mounts the relay on the start command port.
 
 ## Model Catalog & Aliases
 

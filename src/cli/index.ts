@@ -15,6 +15,7 @@ Usage:
 Commands:
   start               Start the local API daemon and control WebUI (default)
   relay               Start the standalone TLS relay for Cloudflare Workers
+  both                Start the API daemon and relay together on one port
   version             Display version information
 
 Options:
@@ -22,7 +23,8 @@ Options:
   -h, --host <host>       Override the API server / relay host
   -k, --key <string>      Set the Bearer API key clients authenticate with
   -c, --config <path>     Path to the config file (default: ./config.json)
-      --token <string>    Relay auth token (relay command; default RELAY_AUTH_TOKEN)
+      --token <string>    Relay auth token (relay/both; default RELAY_AUTH_TOKEN)
+      --with-relay        Mount the relay at /relay/* on the start command port
       --no-webui          Disable the control WebUI
   -v, --version           Display version information
       --help              Display this help message
@@ -31,12 +33,14 @@ Examples:
   opencode2api-proxy start --port 8080 --key sk-my-secret-key
   opencode2api-proxy start --config ./config.json
   opencode2api-proxy relay --port 8090 --token relay-secret
+  opencode2api-proxy both --port 8080 --token relay-secret
 `);
 }
 
 // CliOptions are the options the command line accepts.
 export interface CliOptions extends StartOptions {
   token?: string;
+  withRelay?: boolean;
   version?: boolean;
   help?: boolean;
 }
@@ -50,7 +54,7 @@ export function parseArgs(args: string[]): {
   let command = "start";
   const options: CliOptions = {};
   const extraArgs: string[] = [];
-  const knownCommands = new Set(["start", "relay", "version"]);
+  const knownCommands = new Set(["start", "relay", "both", "version"]);
   let index = 0;
   if (args[0] !== undefined && knownCommands.has(args[0])) {
     command = args[0];
@@ -84,6 +88,8 @@ export function parseArgs(args: string[]): {
       index += 1;
     } else if (arg === "--no-webui") {
       options.webui = false;
+    } else if (arg === "--with-relay") {
+      options.withRelay = true;
     } else if (arg === "--token") {
       const token = args[index + 1];
       if (token !== undefined) {
@@ -122,7 +128,24 @@ async function main(): Promise<void> {
     await runRelayCommand(relayOptions);
     return;
   }
-  await runStartCommand(options);
+  if (command === "both") {
+    const token = options.token ?? options.key;
+    await runStartCommand(
+      {
+        ...(options.port !== undefined ? { port: options.port } : {}),
+        ...(options.host !== undefined ? { host: options.host } : {}),
+        ...(options.key !== undefined ? { key: options.key } : {}),
+        ...(options.config !== undefined ? { config: options.config } : {}),
+        ...(options.webui !== undefined ? { webui: options.webui } : {}),
+      },
+      {
+        mountRelay: true,
+        ...(token !== undefined ? { relayToken: token } : {}),
+      },
+    );
+    return;
+  }
+  await runStartCommand(options, { mountRelay: options.withRelay === true });
 }
 
 main().catch((error) => {

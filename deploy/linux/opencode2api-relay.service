@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenCode2API TLS Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opencode2api
+Group=opencode2api
+WorkingDirectory=/var/lib/opencode2api
+Environment=NODE_ENV=production
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-/etc/opencode2api/relay.env
+ExecStart=/usr/bin/env node /opt/opencode2api/opencode2api-proxy.js relay
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/opencode2api
+
+[Install]
+WantedBy=multi-user.target

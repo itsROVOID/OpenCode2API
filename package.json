@@ -19,6 +19,7 @@
     "test": "tsx --test tests/**/*.test.ts",
     "build": "tsx scripts/build.ts",
     "relay": "tsx src/cli/index.ts relay",
+    "both": "tsx src/cli/index.ts both",
     "build:website": "tsx scripts/build-website.ts",
     "preview": "tsx scripts/serve-preview.ts",
     "verify:worker": "tsx scripts/verify-worker.ts",

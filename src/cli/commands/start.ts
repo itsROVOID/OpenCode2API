@@ -1,7 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Config } from "../../types/config.js";
 import { loadConfig } from "../../config/loader.js";
+import { configFromEnv, applyPlatformEnv } from "../../config/platform.js";
+import { createRelayHandler, relayConfigFromEnv } from "../../relay/server.js";
 import {
   ConfigStore,
   configSidecarPath,
@@ -24,11 +26,32 @@ export interface StartOptions {
   webui?: boolean;
 }
 
+export interface StartRuntimeOptions {
+  mountRelay?: boolean;
+  relayToken?: string;
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // runStartCommand starts the local daemon: the API server and, when the
-// WebUI is enabled, the control WebUI server.
-export async function runStartCommand(options: StartOptions): Promise<void> {
+// WebUI is enabled, the control WebUI server. With runtime.mountRelay it also
+// serves the TLS relay at /relay/* on the same port.
+export async function runStartCommand(
+  options: StartOptions,
+  runtime: StartRuntimeOptions = {},
+): Promise<void> {
   const configPath = resolveConfigPath(options.config);
-  const config = await loadConfig(configPath);
+  const fileConfig = (await fileExists(configPath))
+    ? await loadConfig(configPath)
+    : configFromEnv();
+  const config = applyPlatformEnv(fileConfig);
   const applied = applyOverrides(config, options);
   const store = new ConfigStore(applied, configPath);
   void store;
@@ -46,10 +69,23 @@ export async function runStartCommand(options: StartOptions): Promise<void> {
 
   const dispatcher = new RequestDispatcher(() => gateway.serverKeys());
   registerRoutes(dispatcher, gateway);
+  const relayFlag = (process.env["ENABLE_RELAY"] ?? process.env["OPENCODE2API_RELAY"] ?? "")
+    .trim()
+    .toLowerCase();
+  const relayEnabled =
+    runtime.mountRelay === true || ["1", "true", "yes", "on"].includes(relayFlag);
+  const relayHandler = relayEnabled
+    ? createRelayHandler(relayConfigFromEnv(process.env, runtime.relayToken))
+    : undefined;
   const listen = hostPort(applied.listen, options);
-  const server = await startServer(dispatcher, listen);
+  const server = await startServer(
+    dispatcher,
+    listen,
+    relayHandler !== undefined ? { relay: relayHandler } : {},
+  );
   console.log(
-    `[OpenCode2API] API server listening on ${listen} (models: ${gateway.catalog.list().length})`,
+    `[OpenCode2API] API server listening on ${listen} (models: ${gateway.catalog.list().length})` +
+      (relayHandler !== undefined ? " [relay mounted at /relay/opencode]" : ""),
   );
 
   const refresher = new CatalogRefresher(gateway, applied);
@@ -71,6 +107,7 @@ export async function runStartCommand(options: StartOptions): Promise<void> {
     stateManager.stop();
     void stateManager.saveNow().finally(() => {
       refresher.stop();
+      relayHandler?.close();
       server.close();
       webuiServer?.close();
       process.exit(0);
