@@ -122,7 +122,7 @@ export class CatalogRefresher {
     this.running = true;
     try {
       const config = this.gateway.current();
-      const [zen, go] = await Promise.all([
+      const [zenResult, goResult] = await Promise.allSettled([
         this.fetchTierModels(
           config.upstream.zen,
           config.zen_keys[0] ?? ANONYMOUS_KEY,
@@ -132,6 +132,14 @@ export class CatalogRefresher {
           config.go_keys[0] ?? ANONYMOUS_KEY,
         ),
       ]);
+      const zen =
+        zenResult.status === "fulfilled"
+          ? zenResult.value
+          : { ids: [], models: [] };
+      const go =
+        goResult.status === "fulfilled"
+          ? goResult.value
+          : { ids: [], models: [] };
       if (zen.ids.length > 0) {
         this.gateway.catalog.applyTier("zen", zen.ids);
         for (const model of zen.models) {
@@ -156,11 +164,19 @@ export class CatalogRefresher {
       }
       const synced = zen.ids.length + go.ids.length;
       if (synced === 0) {
-        return {
-          ok: false,
-          synced: 0,
-          error: "upstream model listings returned no models",
-        };
+        const failure =
+          zenResult.status === "rejected"
+            ? zenResult.reason
+            : goResult.status === "rejected"
+              ? goResult.reason
+              : undefined;
+        const message =
+          failure instanceof Error
+            ? failure.message
+            : failure !== undefined
+              ? String(failure)
+              : "upstream model listings returned no models";
+        return { ok: false, synced: 0, error: message };
       }
       this.gateway.catalog.markLive(config.models.refresh_seconds);
       await this.refreshCapabilities(synced);
