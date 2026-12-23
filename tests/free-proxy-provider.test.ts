@@ -159,6 +159,43 @@ describe("free proxy provider lifecycle", () => {
     assert.equal(pool.size, 2);
   });
 
+  it("uses the template country for country-scoped text lists without per-row metadata", async () => {
+    const template =
+      "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/{CC}/data.txt";
+    const pool = new ProxyPool([], { requireProxy: true });
+    const { logger } = fakeLogger();
+    const { scheduler } = fakeScheduler();
+    const requested: string[] = [];
+    const probed: string[] = [];
+    const provider = new FreeProxyProvider({
+      config: baseConfig({
+        sources: [template],
+        countries: ["de"],
+        protocols: ["socks5"],
+      }),
+      pool,
+      logger,
+      scheduler,
+      fetchImpl: async (input) => {
+        requested.push(String(input));
+        return new Response(
+          "socks5://203.0.113.20:1080\nhttp://203.0.113.21:8080\n",
+          { status: 200 },
+        );
+      },
+      probe: async (target) => {
+        probed.push(target.label);
+      },
+    });
+
+    await provider.start();
+
+    assert.deepEqual(requested, [
+      "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/DE/data.txt",
+    ]);
+    assert.deepEqual(probed, ["203.0.113.20:1080"]);
+  });
+
   it("refreshes on the timer and swaps the working set atomically", async () => {
     const pool = new ProxyPool([], { requireProxy: true });
     const { logger } = fakeLogger();

@@ -75,7 +75,7 @@ function normalizeFreeProxies(
   for (const source of sources) {
     if (!isAllowedFreeProxySource(source)) {
       throw new ConfigError(
-        "free_proxies.sources must be https JSON URLs on an allowlisted host",
+        "free_proxies.sources must be https JSON or text URLs on an allowlisted host",
       );
     }
   }

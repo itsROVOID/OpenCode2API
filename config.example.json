@@ -10,7 +10,14 @@
     "enabled": false,
     "sources": [
       "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json",
-      "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json"
+      "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json",
+      "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/{CC}/data.txt",
+      "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt",
+      "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/all.txt",
+      "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
+      "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+      "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+      "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/proxylist.json"
     ],
     "countries": [],
     "protocols": ["http", "https", "socks5"],

@@ -13627,11 +13627,29 @@ function handleAdminApiKeys(env, corsHeaders) {
 }
 
 // src/proxy/free-proxy-sources.ts
-var FREE_PROXY_ALL_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json";
-var FREE_PROXY_COUNTRY_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json";
+var PROXYSCRAPE_MIRROR = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main";
+var PROXIFLY_MIRROR = "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main";
+var SPEEDX_LIST = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master";
+var MONOSANS_LIST = "https://raw.githubusercontent.com/monosans/proxy-list/main";
+var IPLOCATE_LIST = "https://raw.githubusercontent.com/iplocate/free-proxy-list/main";
+var VAKHOV_LIST = "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master";
+var ROOSTERKID_LIST = "https://raw.githubusercontent.com/roosterkid/openproxylist/main";
+var FREE_PROXY_ALL_SOURCE = `${PROXYSCRAPE_MIRROR}/proxies/all/data.json`;
+var FREE_PROXY_COUNTRY_SOURCE = `${PROXYSCRAPE_MIRROR}/proxies/countries/{cc}/data.json`;
 var DEFAULT_FREE_PROXY_SOURCES = [
   FREE_PROXY_COUNTRY_SOURCE,
-  FREE_PROXY_ALL_SOURCE
+  FREE_PROXY_ALL_SOURCE,
+  `${PROXIFLY_MIRROR}/proxies/countries/{CC}/data.txt`,
+  `${PROXIFLY_MIRROR}/proxies/all/data.txt`,
+  `${MONOSANS_LIST}/proxies/all.txt`,
+  `${IPLOCATE_LIST}/all-proxies.txt`,
+  `${SPEEDX_LIST}/http.txt`,
+  `${SPEEDX_LIST}/socks5.txt`,
+  `${IPLOCATE_LIST}/protocols/http.txt`,
+  `${IPLOCATE_LIST}/protocols/socks5.txt`,
+  `${VAKHOV_LIST}/proxylist.json`,
+  `${ROOSTERKID_LIST}/HTTPS_RAW.txt`,
+  `${ROOSTERKID_LIST}/SOCKS5_RAW.txt`
 ];
 var DEFAULT_FREE_PROXY_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
 

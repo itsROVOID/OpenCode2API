@@ -3,8 +3,12 @@ import type { FreeProxiesConfig } from "../types/config.js";
 import type { ProxyPool } from "./proxy-pool.js";
 import {
   buildFreeProxySourceUrls,
+  countryForSource,
+  defaultProtocolForSource,
   extractFreeProxyUrls,
   fetchFreeProxySource,
+  freeProxySourceFormat,
+  mergeFreeProxyCandidates,
 } from "./free-proxy-sources.js";
 import {
   testFreeProxyCandidates,
@@ -124,24 +128,31 @@ export class FreeProxyProvider {
 
       const results = await Promise.allSettled(
         urls.map(async (url) => {
+          const format = freeProxySourceFormat(url);
+          if (format === undefined) {
+            throw new Error("free proxy source URL is not allowed");
+          }
           const text = await fetchFreeProxySource(url, {
             timeoutMs: config.test_timeout_ms,
             ...(this.#fetchImpl !== undefined
               ? { fetchImpl: this.#fetchImpl }
               : {}),
           });
+          const defaultProtocol = defaultProtocolForSource(url);
+          const country = countryForSource(url);
           return extractFreeProxyUrls(text, {
             protocols: config.protocols,
             countries: config.countries,
             maxCandidates: config.max_candidates,
+            format,
+            ...(defaultProtocol !== undefined ? { defaultProtocol } : {}),
+            ...(country !== undefined ? { country } : {}),
           });
         }),
       );
 
       const errors: string[] = [];
-      const candidates: string[] = [];
-      const seen = new Set<string>();
-      const limit = Math.max(0, Math.floor(config.max_candidates));
+      const lists: string[][] = [];
       for (const result of results) {
         if (result.status === "rejected") {
           errors.push(
@@ -151,21 +162,15 @@ export class FreeProxyProvider {
           );
           continue;
         }
-        for (const candidate of result.value) {
-          if (candidates.length >= limit) {
-            break;
-          }
-          if (seen.has(candidate)) {
-            continue;
-          }
-          seen.add(candidate);
-          candidates.push(candidate);
-        }
+        lists.push(result.value);
       }
 
       if (errors.length === results.length) {
         throw new Error(errors[0] ?? "all free proxy sources failed");
       }
+
+      const limit = Math.max(0, Math.floor(config.max_candidates));
+      const candidates = mergeFreeProxyCandidates(lists, limit);
       if (errors.length > 0) {
         this.#logger.warn("some free proxy sources failed", "proxy", {
           event: "free_proxies_source_failed",

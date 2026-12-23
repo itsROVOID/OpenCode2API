@@ -851,12 +851,12 @@ Proxy egress variables (`PROXIES`, `PROXYFILE`, `FREE_PROXIES`, and `FREE_PROXY_
 | `ANONYMOUS` | Proxy, Both | `false` | Enable the anonymous free lane |
 | `PROXIES` | Proxy | *(None)* | Comma-separated proxy URLs (`http`, `https`, `socks5`, `socks5h`) for API egress (the standalone relay ignores it). Use `direct` to allow egress through the host IP. |
 | `PROXYFILE` | Proxy | *(None)* | Path to a newline-delimited proxy list file for API egress |
-| `FREE_PROXIES` | Proxy | `false` | Enable automatic fetching and testing of free proxies from the allowlisted `proxyscrape/free-proxy-list` JSON sources. While enabled, API egress requires a proxy and fails closed when none work. |
-| `FREE_PROXY_COUNTRIES` | Proxy | *(All)* | Comma-separated two-letter country codes (for example `US,DE`); selects per-country `{cc}` source lists |
+| `FREE_PROXIES` | Proxy | `false` | Enable automatic fetching and testing of free proxies from allowlisted JSON and plain-text lists (proxyscrape, proxifly, TheSpeedX, monosans, iplocate, vakhov, roosterkid; all on jsDelivr or GitHub raw). While enabled, API egress requires a proxy and fails closed when none work. |
+| `FREE_PROXY_COUNTRIES` | Proxy | *(All)* | Comma-separated two-letter country codes (for example `US,DE`); selects per-country `{CC}`/`{cc}` source templates |
 | `FREE_PROXY_PROTOCOLS` | Proxy | `http,https,socks5` | Comma-separated protocols to keep (`http`, `https`, `socks5`, `socks5h`) |
 | `FREE_PROXY_REFRESH_SECONDS` | Proxy | `600` | How often the working free-proxy set is refreshed (10–86400) |
 | `FREE_PROXY_TIMEOUT_MS` | Proxy | `4000` | Per-source fetch and per-proxy probe timeout in milliseconds |
-| `FREE_PROXY_SOURCES` | Proxy | proxyscrape jsDelivr lists | Comma-separated allowlisted HTTPS JSON source URLs |
+| `FREE_PROXY_SOURCES` | Proxy | proxyscrape, proxifly, TheSpeedX, monosans, iplocate, vakhov, roosterkid lists | Comma-separated allowlisted HTTPS `.json` or `.txt` source URLs (`cdn.jsdelivr.net`, `raw.githubusercontent.com`); schemeless `ip:port` text lists take their protocol from the file name |
 | `ENABLE_RELAY` | Proxy, Both | `false` | Mount the TLS relay at `/relay/*` on the start command port |
 | `RELAY_AUTH_TOKEN` / `RELAY_TOKEN` | Relay, Both | *(None)* | Shared token required as `x-relay-token` |
 | `RELAY_HOST` / `RELAY_PORT` | Relay | `127.0.0.1:8090` (or `PORT`) | Standalone relay listen address |

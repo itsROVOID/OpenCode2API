@@ -5,6 +5,7 @@ import { normalizeConfig } from "../src/config/normalize.js";
 import { cloneConfig, DEFAULT_CONFIG } from "../src/config/defaults.js";
 import { ConfigError } from "../src/config/strict-json.js";
 import { applyPlatformEnv, configFromEnv } from "../src/config/platform.js";
+import { isAllowedFreeProxySource } from "../src/proxy/free-proxy-sources.js";
 
 const DEFAULT_SOURCE =
   "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json";
@@ -36,6 +37,21 @@ describe("free proxy config defaults", () => {
       ),
     );
     assert.ok(DEFAULT_CONFIG.free_proxies.sources.includes(DEFAULT_SOURCE));
+    assert.ok(
+      DEFAULT_CONFIG.free_proxies.sources.some((source) =>
+        source.includes("/proxifly/free-proxy-list@main"),
+      ),
+    );
+    assert.ok(
+      DEFAULT_CONFIG.free_proxies.sources.some((source) =>
+        source.endsWith("/TheSpeedX/PROXY-List/master/socks5.txt"),
+      ),
+    );
+    assert.ok(
+      DEFAULT_CONFIG.free_proxies.sources.every((source) =>
+        isAllowedFreeProxySource(source),
+      ),
+    );
   });
 
   it("clones the free proxy settings without sharing arrays", () => {

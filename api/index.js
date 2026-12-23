@@ -7,11 +7,29 @@ var FREE_PROXY_PROTOCOLS = ["http", "https", "socks5", "socks5h"];
 var MAX_FREE_PROXY_COUNTRIES = 32;
 var MAX_FREE_PROXY_SOURCES = 64;
 var MAX_FREE_PROXY_SOURCE_URLS = 64;
-var FREE_PROXY_ALL_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json";
-var FREE_PROXY_COUNTRY_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json";
+var PROXYSCRAPE_MIRROR = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main";
+var PROXIFLY_MIRROR = "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main";
+var SPEEDX_LIST = "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master";
+var MONOSANS_LIST = "https://raw.githubusercontent.com/monosans/proxy-list/main";
+var IPLOCATE_LIST = "https://raw.githubusercontent.com/iplocate/free-proxy-list/main";
+var VAKHOV_LIST = "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master";
+var ROOSTERKID_LIST = "https://raw.githubusercontent.com/roosterkid/openproxylist/main";
+var FREE_PROXY_ALL_SOURCE = `${PROXYSCRAPE_MIRROR}/proxies/all/data.json`;
+var FREE_PROXY_COUNTRY_SOURCE = `${PROXYSCRAPE_MIRROR}/proxies/countries/{cc}/data.json`;
 var DEFAULT_FREE_PROXY_SOURCES = [
   FREE_PROXY_COUNTRY_SOURCE,
-  FREE_PROXY_ALL_SOURCE
+  FREE_PROXY_ALL_SOURCE,
+  `${PROXIFLY_MIRROR}/proxies/countries/{CC}/data.txt`,
+  `${PROXIFLY_MIRROR}/proxies/all/data.txt`,
+  `${MONOSANS_LIST}/proxies/all.txt`,
+  `${IPLOCATE_LIST}/all-proxies.txt`,
+  `${SPEEDX_LIST}/http.txt`,
+  `${SPEEDX_LIST}/socks5.txt`,
+  `${IPLOCATE_LIST}/protocols/http.txt`,
+  `${IPLOCATE_LIST}/protocols/socks5.txt`,
+  `${VAKHOV_LIST}/proxylist.json`,
+  `${ROOSTERKID_LIST}/HTTPS_RAW.txt`,
+  `${ROOSTERKID_LIST}/SOCKS5_RAW.txt`
 ];
 function isValidIpv4(value) {
   const parts = value.split(".");
@@ -140,35 +158,95 @@ function isPublicIpv6(raw) {
   }
   return true;
 }
-function isAllowedFreeProxySource(raw) {
+var SOURCE_EXTENSIONS = [
+  [".json", "json"],
+  [".txt", "text"]
+];
+function freeProxySourceFormat(raw) {
   let parsed;
   try {
     parsed = new URL(raw);
   } catch {
-    return false;
+    return void 0;
   }
   if (parsed.protocol !== "https:") {
-    return false;
+    return void 0;
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    return false;
+    return void 0;
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    return void 0;
   }
   const host = parsed.hostname.toLowerCase();
   if (!FREE_PROXY_SOURCE_HOSTS.includes(host)) {
-    return false;
+    return void 0;
   }
-  return parsed.pathname.toLowerCase().endsWith(".json");
+  const path = parsed.pathname.toLowerCase();
+  for (const [extension, format] of SOURCE_EXTENSIONS) {
+    if (path.endsWith(extension)) {
+      return format;
+    }
+  }
+  return void 0;
 }
-var COUNTRY_TEMPLATE = "{cc}";
+function isAllowedFreeProxySource(raw) {
+  return freeProxySourceFormat(raw) !== void 0;
+}
+var COUNTRY_TEMPLATE_UPPER = "{CC}";
+var COUNTRY_TEMPLATE_LOWER = "{cc}";
+function hasCountryTemplate(source) {
+  return source.includes(COUNTRY_TEMPLATE_UPPER) || source.includes(COUNTRY_TEMPLATE_LOWER);
+}
+function expandCountryTemplate(template, code) {
+  return template.split(COUNTRY_TEMPLATE_UPPER).join(code).split(COUNTRY_TEMPLATE_LOWER).join(code.toLowerCase());
+}
+function defaultProtocolForSource(raw) {
+  let path;
+  try {
+    path = new URL(raw).pathname;
+  } catch {
+    return void 0;
+  }
+  const base = path.split("/").pop() ?? "";
+  const tokens = base.toLowerCase().split(".").slice(0, -1).join(".").split(/[^a-z0-9]+/).filter((token) => token !== "");
+  if (tokens.includes("socks5")) {
+    return "socks5";
+  }
+  if (tokens.includes("https")) {
+    return "https";
+  }
+  if (tokens.includes("http")) {
+    return "http";
+  }
+  return void 0;
+}
+function countryForSource(raw) {
+  let pathname;
+  try {
+    pathname = new URL(raw).pathname;
+  } catch {
+    return void 0;
+  }
+  const segments = pathname.split("/").filter((segment) => segment !== "");
+  const index = segments.findIndex(
+    (segment) => segment.toLowerCase() === "countries"
+  );
+  if (index < 0 || index + 1 >= segments.length) {
+    return void 0;
+  }
+  const code = (segments[index + 1] ?? "").toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : void 0;
+}
 function buildFreeProxySourceUrls(sources, countries) {
-  const templates = sources.filter((source) => source.includes(COUNTRY_TEMPLATE));
-  const plain = sources.filter((source) => !source.includes(COUNTRY_TEMPLATE));
-  const codes = countries.map((country) => country.trim().toLowerCase()).filter((country) => /^[a-z]{2}$/.test(country));
+  const templates = sources.filter((source) => hasCountryTemplate(source));
+  const plain = sources.filter((source) => !hasCountryTemplate(source));
+  const codes = countries.map((country) => country.trim().toUpperCase()).filter((country) => /^[A-Z]{2}$/.test(country));
   const candidates = [];
   if (codes.length > 0 && templates.length > 0) {
     for (const template of templates) {
       for (const code of codes) {
-        candidates.push(template.split(COUNTRY_TEMPLATE).join(code));
+        candidates.push(expandCountryTemplate(template, code));
       }
     }
   } else {
@@ -192,67 +270,295 @@ function recordString(value, key) {
   const entry = value[key];
   return typeof entry === "string" ? entry : void 0;
 }
-function extractFreeProxyUrls(text, options) {
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isSupportedProtocol(protocol) {
+  return FREE_PROXY_PROTOCOLS.includes(protocol);
+}
+function allowsProtocol(allowed, protocol) {
+  if (allowed.has(protocol)) {
+    return true;
+  }
+  return protocol === "socks5" && allowed.has("socks5h");
+}
+function candidateUrl(context, protocolRaw, hostRaw, port, country) {
+  const protocol = protocolRaw.trim().toLowerCase();
+  if (!isSupportedProtocol(protocol) || !allowsProtocol(context.protocols, protocol)) {
+    return void 0;
+  }
+  const host = hostRaw.trim().replace(/^\[(.*)\]$/, "$1");
+  const version = ipVersionOf(host);
+  if (version === 0) {
+    return void 0;
+  }
+  if (version === 4 ? !isPublicIpv4(host) : !isPublicIpv6(host)) {
+    return void 0;
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return void 0;
+  }
+  if (context.countries.size > 0) {
+    const code = (country ?? context.fallbackCountry)?.trim().toUpperCase();
+    if (code === void 0 || !context.countries.has(code)) {
+      return void 0;
+    }
+  }
+  const renderedHost = version === 6 ? `[${host}]` : host;
+  return `${protocol}://${renderedHost}:${port}`;
+}
+function splitHostPort(value) {
+  const text = value.trim();
+  if (text === "") {
+    return void 0;
+  }
+  let host;
+  let portText;
+  if (text.startsWith("[")) {
+    const end = text.indexOf("]");
+    if (end < 0) {
+      return void 0;
+    }
+    const rest = text.slice(end + 1);
+    if (!rest.startsWith(":")) {
+      return void 0;
+    }
+    host = text.slice(1, end);
+    portText = rest.slice(1);
+  } else {
+    const index = text.lastIndexOf(":");
+    if (index <= 0) {
+      return void 0;
+    }
+    host = text.slice(0, index);
+    portText = text.slice(index + 1);
+    if (host.includes(":")) {
+      return void 0;
+    }
+  }
+  if (!/^[0-9]{1,5}$/.test(portText)) {
+    return void 0;
+  }
+  return { host, port: Number(portText) };
+}
+function proxyLineCandidate(value, context, defaultProtocol, country) {
+  const text = value.trim();
+  if (text === "") {
+    return void 0;
+  }
+  const separator = text.indexOf("://");
+  if (separator >= 0) {
+    const scheme = text.slice(0, separator).trim().toLowerCase();
+    const authority = text.slice(separator + 3).trim();
+    if (scheme === "" || authority === "" || authority.includes("@") || authority.includes("/") || authority.includes("?") || authority.includes("#")) {
+      return void 0;
+    }
+    const parts2 = splitHostPort(authority);
+    if (parts2 === void 0) {
+      return void 0;
+    }
+    return candidateUrl(context, scheme, parts2.host, parts2.port, country);
+  }
+  if (defaultProtocol === void 0) {
+    return void 0;
+  }
+  const parts = splitHostPort(text);
+  if (parts === void 0) {
+    return void 0;
+  }
+  return candidateUrl(context, defaultProtocol, parts.host, parts.port, country);
+}
+function portOf(value) {
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? value : void 0;
+  }
+  if (typeof value === "string" && /^[0-9]{1,5}$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return void 0;
+}
+function enabledFlag(value) {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+function recordProtocol(record, allowed) {
+  const explicit = recordString(record, "protocol")?.trim().toLowerCase();
+  if (explicit !== void 0 && explicit !== "") {
+    return explicit;
+  }
+  const list = record["protocols"];
+  if (Array.isArray(list)) {
+    for (const entry of list) {
+      if (typeof entry !== "string") {
+        continue;
+      }
+      const protocol = entry.trim().toLowerCase();
+      if (isSupportedProtocol(protocol) && allowsProtocol(allowed, protocol)) {
+        return protocol;
+      }
+    }
+  }
+  if (enabledFlag(record["socks5"])) {
+    return "socks5";
+  }
+  if (enabledFlag(record["ssl"]) || enabledFlag(record["https"])) {
+    return "https";
+  }
+  if (enabledFlag(record["http"])) {
+    return "http";
+  }
+  return void 0;
+}
+function recordCountry(record) {
+  const candidates = [
+    recordString(record, "country_code"),
+    recordString(record, "countryCode"),
+    recordString(record, "country")
+  ];
+  const geo = record["geolocation"];
+  if (isRecord(geo)) {
+    candidates.push(recordString(geo, "country_code"));
+    candidates.push(recordString(geo, "countryCode"));
+    const geoCountry = geo["country"];
+    if (typeof geoCountry === "string") {
+      candidates.push(geoCountry);
+    } else if (isRecord(geoCountry)) {
+      candidates.push(recordString(geoCountry, "iso_code"));
+      candidates.push(recordString(geoCountry, "code"));
+    }
+  }
+  for (const candidate of candidates) {
+    const code = candidate?.trim().toUpperCase();
+    if (code !== void 0 && /^[A-Z]{2}$/.test(code)) {
+      return code;
+    }
+  }
+  return void 0;
+}
+function jsonRecords(parsed) {
+  if (Array.isArray(parsed)) {
+    return parsed;
+  }
+  if (isRecord(parsed)) {
+    for (const key of ["proxies", "data"]) {
+      const value = parsed[key];
+      if (Array.isArray(value)) {
+        return value;
+      }
+    }
+  }
+  return void 0;
+}
+function extractJsonCandidates(text, context, limit) {
   let parsed;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
     throw new Error("invalid free proxy source JSON");
   }
-  if (!Array.isArray(parsed)) {
+  const records = jsonRecords(parsed);
+  if (records === void 0) {
     throw new Error("invalid free proxy source JSON");
   }
-  const protocols = new Set(
-    options.protocols.map((protocol) => protocol.trim().toLowerCase())
-  );
-  const countries = new Set(
-    options.countries.map((country) => country.trim().toUpperCase())
-  );
-  const limit = Math.max(0, Math.floor(options.maxCandidates));
   const seen = /* @__PURE__ */ new Set();
   const urls = [];
-  for (const raw of parsed) {
+  for (const raw of records) {
     if (urls.length >= limit) {
       break;
     }
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    if (!isRecord(raw)) {
       continue;
     }
-    const record = raw;
-    const protocol = recordString(record, "protocol")?.trim().toLowerCase();
-    if (protocol === void 0 || !protocols.has(protocol)) {
-      continue;
+    const country = recordCountry(raw);
+    let url;
+    const proxy = recordString(raw, "proxy");
+    if (proxy !== void 0) {
+      url = proxyLineCandidate(proxy, context, void 0, country);
     }
-    if (!FREE_PROXY_PROTOCOLS.includes(protocol)) {
-      continue;
-    }
-    const ip = recordString(record, "ip")?.trim();
-    const ipVersion = ip === void 0 ? 0 : ipVersionOf(ip);
-    if (ip === void 0 || ipVersion === 0) {
-      continue;
-    }
-    if (ipVersion === 4 ? !isPublicIpv4(ip) : !isPublicIpv6(ip)) {
-      continue;
-    }
-    const port = record["port"];
-    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
-      continue;
-    }
-    if (countries.size > 0) {
-      const code = recordString(record, "country_code")?.trim().toUpperCase();
-      if (code === void 0 || !countries.has(code)) {
-        continue;
+    if (url === void 0) {
+      const protocol = recordProtocol(raw, context.protocols);
+      const host = recordString(raw, "ip") ?? recordString(raw, "host");
+      const port = portOf(raw["port"]);
+      if (protocol !== void 0 && host !== void 0 && port !== void 0) {
+        url = candidateUrl(context, protocol, host, port, country);
       }
     }
-    const host = ipVersion === 6 ? `[${ip}]` : ip;
-    const url = `${protocol}://${host}:${port}`;
-    if (seen.has(url)) {
+    if (url === void 0 || seen.has(url)) {
       continue;
     }
     seen.add(url);
     urls.push(url);
   }
   return urls;
+}
+function extractTextCandidates(text, context, limit, defaultProtocol) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const seen = /* @__PURE__ */ new Set();
+  const urls = [];
+  for (const line of lines) {
+    if (urls.length >= limit) {
+      break;
+    }
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      continue;
+    }
+    const url = proxyLineCandidate(trimmed, context, defaultProtocol, void 0);
+    if (url === void 0 || seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
+}
+function detectSourceFormat(text) {
+  const head = text.replace(/^\uFEFF/, "").trimStart().slice(0, 1);
+  if (head === "<") {
+    throw new Error("invalid free proxy source JSON");
+  }
+  return head === "[" || head === "{" ? "json" : "text";
+}
+function extractFreeProxyUrls(text, options) {
+  const context = {
+    protocols: new Set(
+      options.protocols.map((protocol) => protocol.trim().toLowerCase())
+    ),
+    countries: new Set(
+      options.countries.map((country) => country.trim().toUpperCase())
+    ),
+    fallbackCountry: options.country?.trim().toUpperCase()
+  };
+  const limit = Math.max(0, Math.floor(options.maxCandidates));
+  const format = options.format ?? detectSourceFormat(text);
+  if (format === "json") {
+    return extractJsonCandidates(text, context, limit);
+  }
+  return extractTextCandidates(
+    text,
+    context,
+    limit,
+    options.defaultProtocol?.trim().toLowerCase()
+  );
+}
+function mergeFreeProxyCandidates(lists, limit) {
+  const cap = Math.max(0, Math.floor(limit));
+  const seen = /* @__PURE__ */ new Set();
+  const merged = [];
+  const maxLength = lists.reduce((max, list) => Math.max(max, list.length), 0);
+  for (let index = 0; index < maxLength && merged.length < cap; index += 1) {
+    for (const list of lists) {
+      const candidate = list[index];
+      if (candidate === void 0 || seen.has(candidate)) {
+        continue;
+      }
+      seen.add(candidate);
+      merged.push(candidate);
+      if (merged.length >= cap) {
+        break;
+      }
+    }
+  }
+  return merged;
 }
 var DEFAULT_FREE_PROXY_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
 async function readCappedText(response, maxBytes) {
@@ -302,7 +608,7 @@ async function fetchFreeProxySource(url, options) {
       method: "GET",
       redirect: "error",
       signal: controller.signal,
-      headers: { accept: "application/json" }
+      headers: { accept: "application/json, text/plain, */*" }
     });
     if (!response.ok) {
       throw new Error(`free proxy source returned HTTP ${response.status}`);
@@ -861,7 +1167,7 @@ function normalizeFreeProxies(incoming) {
   for (const source of sources) {
     if (!isAllowedFreeProxySource(source)) {
       throw new ConfigError(
-        "free_proxies.sources must be https JSON URLs on an allowlisted host"
+        "free_proxies.sources must be https JSON or text URLs on an allowlisted host"
       );
     }
   }
@@ -7214,21 +7520,28 @@ var FreeProxyProvider = class {
       }
       const results = await Promise.allSettled(
         urls.map(async (url) => {
+          const format = freeProxySourceFormat(url);
+          if (format === void 0) {
+            throw new Error("free proxy source URL is not allowed");
+          }
           const text = await fetchFreeProxySource(url, {
             timeoutMs: config.test_timeout_ms,
             ...this.#fetchImpl !== void 0 ? { fetchImpl: this.#fetchImpl } : {}
           });
+          const defaultProtocol = defaultProtocolForSource(url);
+          const country = countryForSource(url);
           return extractFreeProxyUrls(text, {
             protocols: config.protocols,
             countries: config.countries,
-            maxCandidates: config.max_candidates
+            maxCandidates: config.max_candidates,
+            format,
+            ...defaultProtocol !== void 0 ? { defaultProtocol } : {},
+            ...country !== void 0 ? { country } : {}
           });
         })
       );
       const errors = [];
-      const candidates = [];
-      const seen = /* @__PURE__ */ new Set();
-      const limit = Math.max(0, Math.floor(config.max_candidates));
+      const lists = [];
       for (const result of results) {
         if (result.status === "rejected") {
           errors.push(
@@ -7236,20 +7549,13 @@ var FreeProxyProvider = class {
           );
           continue;
         }
-        for (const candidate of result.value) {
-          if (candidates.length >= limit) {
-            break;
-          }
-          if (seen.has(candidate)) {
-            continue;
-          }
-          seen.add(candidate);
-          candidates.push(candidate);
-        }
+        lists.push(result.value);
       }
       if (errors.length === results.length) {
         throw new Error(errors[0] ?? "all free proxy sources failed");
       }
+      const limit = Math.max(0, Math.floor(config.max_candidates));
+      const candidates = mergeFreeProxyCandidates(lists, limit);
       if (errors.length > 0) {
         this.#logger.warn("some free proxy sources failed", "proxy", {
           event: "free_proxies_source_failed",
