@@ -80,4 +80,43 @@ describe("dynamic proxy pool", () => {
     assert.equal(pool.unavailableReason(), undefined);
     assert.equal(pool.next()?.label, "free.example:8080");
   });
+
+  it("skips quota-burned routes until their cooldown expires", () => {
+    const p1 = target("http://p1.example:8080");
+    const p2 = target("http://p2.example:8080");
+    const p3 = target("http://p3.example:8080");
+    const pool = new ProxyPool([], { requireProxy: true });
+    pool.setDynamicTargets([p1, p2, p3]);
+    const now = 1_000_000;
+
+    pool.markQuotaBurned(p1, 60_000, now);
+
+    assert.equal(pool.next(now)?.label, p2.label);
+    assert.equal(pool.next(now)?.label, p3.label);
+    assert.equal(pool.next(now)?.label, p2.label);
+    assert.equal(pool.usableCount(now), 2);
+    assert.equal(pool.earliestCooldownRemainingMs(now), 0);
+
+    pool.markQuotaBurned(p2, 30_000, now);
+    pool.markQuotaBurned(p3, 10_000, now);
+    assert.equal(pool.usableCount(now), 0);
+    assert.equal(pool.earliestCooldownRemainingMs(now), 10_000);
+    assert.equal(
+      pool.next(now)?.label,
+      p3.label,
+      "with every route cooling, retry the one closest to recovery",
+    );
+    assert.equal(pool.usableCount(now + 10_000), 1);
+    assert.equal(pool.next(now + 10_000)?.label, p3.label);
+    assert.equal(pool.earliestCooldownRemainingMs(now + 10_000), 0);
+  });
+
+  it("does not cool a direct route", () => {
+    const pool = new ProxyPool(["direct", "http://p1.example:8080"]);
+    pool.markQuotaBurned({ direct: true, label: "direct" }, 60_000, 1_000_000);
+    assert.equal(pool.next(1_000_000)?.label, "direct");
+    assert.equal(pool.next(1_000_000)?.label, "p1.example:8080");
+    assert.equal(pool.next(1_000_000)?.label, "direct");
+    assert.equal(pool.earliestCooldownRemainingMs(1_000_000), 0);
+  });
 });

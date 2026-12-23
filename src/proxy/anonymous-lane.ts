@@ -6,6 +6,7 @@ import type { UpstreamAttemptRecord } from "../types/inference.js";
 import {
   CandidateCircuitBreaker,
   MAX_BOUNDED_WAIT_MS,
+  MAX_COOLDOWN_MS,
   MAX_HOP_TRIES,
   UnlimitedGuard,
   computeJitteredWaitMs,
@@ -15,7 +16,7 @@ import {
   type BreakerFailureSnapshot,
 } from "../unlimited/index.js";
 import { ANONYMOUS_CREDENTIAL, type UpstreamResponse } from "./upstream-client.js";
-import type { ProxyPool, ProxyRoute } from "./proxy-pool.js";
+import { isDirectRoute, type ProxyPool, type ProxyRoute } from "./proxy-pool.js";
 import {
   anonymousUpstreams,
   buildAttemptRecord,
@@ -144,6 +145,10 @@ export async function attemptOpenCodeAnonymous(
   };
 }
 
+export type AnonymousAttempt = typeof attemptOpenCodeAnonymous;
+
+const DEFAULT_PROXY_QUOTA_COOLDOWN_MS = 60_000;
+
 // runAnonymousLane walks ordered OpenCode anonymous candidates across any
 // protocol with circuit-breaker ordering and guard edge rotation.
 export async function runAnonymousLane(params: {
@@ -159,11 +164,31 @@ export async function runAnonymousLane(params: {
   requestID: string;
   model: string;
   proxies: ProxyPool;
+  attempt?: AnonymousAttempt | undefined;
 }): Promise<AttemptOutcome> {
   const records: UpstreamAttemptRecord[] = [];
   const unavailable = unavailableProxyOutcome(params.proxies);
   if (unavailable !== undefined) {
     return unavailable;
+  }
+  const attempt = params.attempt ?? attemptOpenCodeAnonymous;
+  if (
+    params.proxies.usableCount() === 0 &&
+    !params.proxies.allowsDirect()
+  ) {
+    const cooldownMs = params.proxies.earliestCooldownRemainingMs();
+    if (cooldownMs > 0) {
+      return {
+        response: buildCooldownResponse(
+          Math.max(1, Math.ceil(cooldownMs / 1000)),
+        ),
+        error: undefined,
+        attempts: 0,
+        records: [],
+        alias: "",
+        shaped: false,
+      };
+    }
   }
   const rawCandidates: AnonCandidate[] = anonymousUpstreams(
     params.upstream,
@@ -242,7 +267,7 @@ export async function runAnonymousLane(params: {
       };
     }
     const route = params.proxies.next();
-    const result = await attemptOpenCodeAnonymous(
+    const result = await attempt(
       params.metrics,
       params.timeoutSeconds,
       candidate.baseURL,
@@ -271,6 +296,7 @@ export async function runAnonymousLane(params: {
         : result;
     const status = updatedResult.response?.status ?? 0;
     const quotaHit = isQuotaWall(status, errorBody);
+    const proxyRoute = route !== undefined && !isDirectRoute(route) ? route : undefined;
     const shouldCooldown =
       quotaHit ||
       status === 401 ||
@@ -278,9 +304,30 @@ export async function runAnonymousLane(params: {
       status === 404 ||
       status >= 500 ||
       status === 0;
-    if (shouldCooldown && !failedCandidates.has(candidate.id)) {
-      failedCandidates.add(candidate.id);
-      params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+    let recordedCooldownMs = 0;
+    const proxyQuotaFailure = quotaHit && proxyRoute !== undefined;
+    if (
+      shouldCooldown &&
+      (proxyQuotaFailure || !failedCandidates.has(candidate.id))
+    ) {
+      if (proxyQuotaFailure) {
+        // Free-proxy quota walls are keyed to the proxy's egress IP, not to the
+        // shared anonymous candidate. Cool only this route so rotation can move
+        // on to another working proxy instead of stalling the whole lane.
+        const requestedMs = parseRateLimitDelayMs(
+          updatedResult.response?.headers,
+          errorBody,
+        );
+        recordedCooldownMs = Math.min(
+          Math.max(requestedMs || DEFAULT_PROXY_QUOTA_COOLDOWN_MS, 1_000),
+          MAX_COOLDOWN_MS,
+        );
+        params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
+      } else {
+        failedCandidates.add(candidate.id);
+        params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+        recordedCooldownMs = params.breaker.remainingMs(candidate.id);
+      }
     }
     if (!loggedFailure) {
       loggedFailure = true;
@@ -297,10 +344,23 @@ export async function runAnonymousLane(params: {
           updatedResult.response?.headers,
           errorBody,
         ),
-        cooldown_ms: params.breaker.remainingMs(candidate.id),
+        cooldown_ms: recordedCooldownMs,
         error: updatedResult.error?.message,
         body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300),
       });
+    }
+    if (quotaHit && proxyRoute !== undefined) {
+      const exhausted =
+        params.proxies.usableCount() === 0 && !params.proxies.allowsDirect();
+      if (exhausted) {
+        // End the guard loop without signalling another quota hop: every
+        // available proxy has been burned for this request.
+        return {
+          status: 503,
+          bodyPreview: "",
+          value: updatedResult,
+        };
+      }
     }
     // Only a quota wall warrants the full fresh-/64 hop budget and blacklists
     // the current edge. Non-quota retryable errors (e.g. 400 context length)
@@ -322,7 +382,10 @@ export async function runAnonymousLane(params: {
   const final = guarded.value;
   let finalResponse = final.response;
   if (finalResponse !== undefined && finalResponse.status === 429 && !finalResponse.headers.has("retry-after")) {
-    const retryMs = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
+    const retryMs = Math.max(
+      params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id),
+      params.proxies.earliestCooldownRemainingMs(),
+    );
     if (retryMs > 0) {
       const headers = new Headers(finalResponse.headers);
       headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1000))));

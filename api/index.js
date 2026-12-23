@@ -864,6 +864,7 @@ function proxyEntriesFromConfig(proxies, proxyfile) {
 var ProxyPool = class {
   #staticRoutes;
   #requireProxy;
+  #routeCooldowns = /* @__PURE__ */ new Map();
   #dynamicTargets = [];
   #cursor = 0;
   constructor(entries, options = {}) {
@@ -903,15 +904,83 @@ var ProxyPool = class {
   setDynamicTargets(targets) {
     this.#dynamicTargets = [...targets];
     this.#cursor = 0;
+    const liveLabels = new Set(
+      this.#routes().filter((route) => !("direct" in route)).map((route) => route.label)
+    );
+    const now = Date.now();
+    for (const [label, until] of this.#routeCooldowns) {
+      if (!liveLabels.has(label) || until <= now) {
+        this.#routeCooldowns.delete(label);
+      }
+    }
   }
-  next() {
+  // markQuotaBurned cools a single proxy route after its egress IP hits a
+  // quota wall. Direct routes have no proxy-specific egress identity to cool.
+  markQuotaBurned(route, cooldownMs, nowMs = Date.now()) {
+    if ("direct" in route) {
+      return;
+    }
+    if (!Number.isFinite(cooldownMs) || cooldownMs <= 0) {
+      return;
+    }
+    this.#routeCooldowns.set(route.label, nowMs + Math.round(cooldownMs));
+  }
+  #routeCooling(route, nowMs) {
+    if ("direct" in route) {
+      return false;
+    }
+    const until = this.#routeCooldowns.get(route.label);
+    return until !== void 0 && until > nowMs;
+  }
+  // usableCount counts proxy routes that are not currently quota-cooling.
+  usableCount(nowMs = Date.now()) {
+    return this.#routes().filter(
+      (route) => !("direct" in route) && !this.#routeCooling(route, nowMs)
+    ).length;
+  }
+  // earliestCooldownRemainingMs is zero while any route is usable. Only when
+  // every proxy route is cooling does it report the shortest wait to recovery.
+  earliestCooldownRemainingMs(nowMs = Date.now()) {
+    const proxyRoutes = this.#routes().filter(
+      (route) => !("direct" in route)
+    );
+    if (proxyRoutes.length === 0) {
+      return 0;
+    }
+    let earliest = Infinity;
+    for (const route of proxyRoutes) {
+      const until = this.#routeCooldowns.get(route.label);
+      if (until === void 0 || until <= nowMs) {
+        return 0;
+      }
+      earliest = Math.min(earliest, until - nowMs);
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
+  }
+  next(nowMs = Date.now()) {
     const routes = this.#routes();
     if (routes.length === 0) {
       return void 0;
     }
-    const route = routes[this.#cursor % routes.length];
-    this.#cursor = (this.#cursor + 1) % routes.length;
-    return route;
+    const usable = routes.filter((route) => !this.#routeCooling(route, nowMs));
+    if (usable.length > 0) {
+      const route = usable[this.#cursor % usable.length];
+      this.#cursor = (this.#cursor + 1) % usable.length;
+      return route;
+    }
+    let earliestRoute;
+    let earliestUntil = Infinity;
+    for (const route of routes) {
+      if ("direct" in route) {
+        continue;
+      }
+      const until = this.#routeCooldowns.get(route.label) ?? 0;
+      if (until < earliestUntil) {
+        earliestUntil = until;
+        earliestRoute = route;
+      }
+    }
+    return earliestRoute ?? routes[0];
   }
   #routes() {
     return [...this.#staticRoutes, ...this.#dynamicTargets];
@@ -7017,11 +7086,28 @@ async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protoc
     shaped: shaped.shaped
   };
 }
+var DEFAULT_PROXY_QUOTA_COOLDOWN_MS = 6e4;
 async function runAnonymousLane(params) {
   const records = [];
   const unavailable = unavailableProxyOutcome(params.proxies);
   if (unavailable !== void 0) {
     return unavailable;
+  }
+  const attempt = params.attempt ?? attemptOpenCodeAnonymous;
+  if (params.proxies.usableCount() === 0 && !params.proxies.allowsDirect()) {
+    const cooldownMs = params.proxies.earliestCooldownRemainingMs();
+    if (cooldownMs > 0) {
+      return {
+        response: buildCooldownResponse(
+          Math.max(1, Math.ceil(cooldownMs / 1e3))
+        ),
+        error: void 0,
+        attempts: 0,
+        records: [],
+        alias: "",
+        shaped: false
+      };
+    }
   }
   const rawCandidates = anonymousUpstreams(
     params.upstream
@@ -7091,7 +7177,7 @@ async function runAnonymousLane(params) {
       };
     }
     const route = params.proxies.next();
-    const result = await attemptOpenCodeAnonymous(
+    const result = await attempt(
       params.metrics,
       params.timeoutSeconds,
       candidate.baseURL,
@@ -7114,10 +7200,26 @@ async function runAnonymousLane(params) {
     const updatedResult = result.response !== void 0 && peeked !== void 0 ? { ...result, response: { ...result.response, stream: peeked.stream } } : result;
     const status = updatedResult.response?.status ?? 0;
     const quotaHit = isQuotaWall(status, errorBody);
+    const proxyRoute = route !== void 0 && !isDirectRoute(route) ? route : void 0;
     const shouldCooldown = quotaHit || status === 401 || status === 403 || status === 404 || status >= 500 || status === 0;
-    if (shouldCooldown && !failedCandidates.has(candidate.id)) {
-      failedCandidates.add(candidate.id);
-      params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+    let recordedCooldownMs = 0;
+    const proxyQuotaFailure = quotaHit && proxyRoute !== void 0;
+    if (shouldCooldown && (proxyQuotaFailure || !failedCandidates.has(candidate.id))) {
+      if (proxyQuotaFailure) {
+        const requestedMs = parseRateLimitDelayMs(
+          updatedResult.response?.headers,
+          errorBody
+        );
+        recordedCooldownMs = Math.min(
+          Math.max(requestedMs || DEFAULT_PROXY_QUOTA_COOLDOWN_MS, 1e3),
+          MAX_COOLDOWN_MS
+        );
+        params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
+      } else {
+        failedCandidates.add(candidate.id);
+        params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
+        recordedCooldownMs = params.breaker.remainingMs(candidate.id);
+      }
     }
     if (!loggedFailure) {
       loggedFailure = true;
@@ -7134,10 +7236,20 @@ async function runAnonymousLane(params) {
           updatedResult.response?.headers,
           errorBody
         ),
-        cooldown_ms: params.breaker.remainingMs(candidate.id),
+        cooldown_ms: recordedCooldownMs,
         error: updatedResult.error?.message,
         body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300)
       });
+    }
+    if (quotaHit && proxyRoute !== void 0) {
+      const exhausted = params.proxies.usableCount() === 0 && !params.proxies.allowsDirect();
+      if (exhausted) {
+        return {
+          status: 503,
+          bodyPreview: "",
+          value: updatedResult
+        };
+      }
     }
     let rotateNonQuota = false;
     if (!quotaHit && (shouldCooldown || status === 400)) {
@@ -7155,7 +7267,10 @@ async function runAnonymousLane(params) {
   const final = guarded.value;
   let finalResponse = final.response;
   if (finalResponse !== void 0 && finalResponse.status === 429 && !finalResponse.headers.has("retry-after")) {
-    const retryMs = params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id);
+    const retryMs = Math.max(
+      params.breaker.earliestCooldownMs(rawCandidates, (c) => c.id),
+      params.proxies.earliestCooldownRemainingMs()
+    );
     if (retryMs > 0) {
       const headers = new Headers(finalResponse.headers);
       headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1e3))));

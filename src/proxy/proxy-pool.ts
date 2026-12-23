@@ -121,6 +121,7 @@ export interface ProxyPoolOptions {
 export class ProxyPool {
   readonly #staticRoutes: ProxyRoute[];
   readonly #requireProxy: boolean;
+  readonly #routeCooldowns = new Map<string, number>();
   #dynamicTargets: ProxyTarget[] = [];
   #cursor = 0;
 
@@ -167,16 +168,96 @@ export class ProxyPool {
   setDynamicTargets(targets: readonly ProxyTarget[]): void {
     this.#dynamicTargets = [...targets];
     this.#cursor = 0;
+    const liveLabels = new Set(
+      this.#routes()
+        .filter((route) => !("direct" in route))
+        .map((route) => route.label),
+    );
+    const now = Date.now();
+    for (const [label, until] of this.#routeCooldowns) {
+      if (!liveLabels.has(label) || until <= now) {
+        this.#routeCooldowns.delete(label);
+      }
+    }
   }
 
-  next(): ProxyRoute | undefined {
+  // markQuotaBurned cools a single proxy route after its egress IP hits a
+  // quota wall. Direct routes have no proxy-specific egress identity to cool.
+  markQuotaBurned(
+    route: ProxyRoute,
+    cooldownMs: number,
+    nowMs: number = Date.now(),
+  ): void {
+    if ("direct" in route) {
+      return;
+    }
+    if (!Number.isFinite(cooldownMs) || cooldownMs <= 0) {
+      return;
+    }
+    this.#routeCooldowns.set(route.label, nowMs + Math.round(cooldownMs));
+  }
+
+  #routeCooling(route: ProxyRoute, nowMs: number): boolean {
+    if ("direct" in route) {
+      return false;
+    }
+    const until = this.#routeCooldowns.get(route.label);
+    return until !== undefined && until > nowMs;
+  }
+
+  // usableCount counts proxy routes that are not currently quota-cooling.
+  usableCount(nowMs: number = Date.now()): number {
+    return this.#routes().filter(
+      (route) => !("direct" in route) && !this.#routeCooling(route, nowMs),
+    ).length;
+  }
+
+  // earliestCooldownRemainingMs is zero while any route is usable. Only when
+  // every proxy route is cooling does it report the shortest wait to recovery.
+  earliestCooldownRemainingMs(nowMs: number = Date.now()): number {
+    const proxyRoutes = this.#routes().filter(
+      (route): route is ProxyTarget => !("direct" in route),
+    );
+    if (proxyRoutes.length === 0) {
+      return 0;
+    }
+    let earliest = Infinity;
+    for (const route of proxyRoutes) {
+      const until = this.#routeCooldowns.get(route.label);
+      if (until === undefined || until <= nowMs) {
+        return 0;
+      }
+      earliest = Math.min(earliest, until - nowMs);
+    }
+    return Number.isFinite(earliest) ? earliest : 0;
+  }
+
+  next(nowMs: number = Date.now()): ProxyRoute | undefined {
     const routes = this.#routes();
     if (routes.length === 0) {
       return undefined;
     }
-    const route = routes[this.#cursor % routes.length]!;
-    this.#cursor = (this.#cursor + 1) % routes.length;
-    return route;
+    const usable = routes.filter((route) => !this.#routeCooling(route, nowMs));
+    if (usable.length > 0) {
+      const route = usable[this.#cursor % usable.length]!;
+      this.#cursor = (this.#cursor + 1) % usable.length;
+      return route;
+    }
+    // Every proxy is quota-cooling: return the one closest to recovery so a
+    // caller that insists on an attempt does not loop through burned routes.
+    let earliestRoute: ProxyRoute | undefined;
+    let earliestUntil = Infinity;
+    for (const route of routes) {
+      if ("direct" in route) {
+        continue;
+      }
+      const until = this.#routeCooldowns.get(route.label) ?? 0;
+      if (until < earliestUntil) {
+        earliestUntil = until;
+        earliestRoute = route;
+      }
+    }
+    return earliestRoute ?? routes[0];
   }
 
   #routes(): ProxyRoute[] {
