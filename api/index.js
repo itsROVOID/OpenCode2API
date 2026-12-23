@@ -6208,7 +6208,7 @@ function isRetryableEdgeError(error) {
 function bareHostname2(hostname) {
   return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
 }
-function requestOnce(target, headers, body, edge, disableKeepAlive, signal, connectTimeoutMs) {
+function requestOnce(target, headers, body, method, edge, disableKeepAlive, signal, connectTimeoutMs) {
   return new Promise((resolve3, reject) => {
     const servernameHost = bareHostname2(target.hostname);
     const edgeOptions = disableKeepAlive ? {
@@ -6229,7 +6229,7 @@ function requestOnce(target, headers, body, edge, disableKeepAlive, signal, conn
         hostname: target.hostname,
         port: target.port,
         path: `${target.pathname}${target.search}`,
-        method: "POST",
+        method,
         headers: { ...headers },
         ciphers: OPENCODE_TLS_CIPHERS,
         ...signal !== void 0 ? { signal } : {},
@@ -6275,7 +6275,7 @@ function requestOnce(target, headers, body, edge, disableKeepAlive, signal, conn
         socket.once("connect", clearConnectTimer);
       });
     }
-    req.end(body);
+    req.end(body === "" ? void 0 : body);
   });
 }
 function abortError2() {
@@ -6336,7 +6336,7 @@ function connectTargetTls(tunnel, servername, signal) {
     secure.once("close", onClose);
   });
 }
-function requestViaProxy(target, headers, body, proxy, signal, timeoutMs) {
+function requestViaProxy(target, headers, body, method, proxy, signal, timeoutMs) {
   return new Promise((resolve3, reject) => {
     let settled = false;
     let tunnel;
@@ -6390,7 +6390,7 @@ function requestViaProxy(target, headers, body, proxy, signal, timeoutMs) {
             hostname: target.hostname,
             port,
             path: `${target.pathname}${target.search}`,
-            method: "POST",
+            method,
             headers: outgoingHeaders,
             agent: void 0,
             createConnection: () => secureSocket,
@@ -6406,20 +6406,20 @@ function requestViaProxy(target, headers, body, proxy, signal, timeoutMs) {
           }
         );
         activeRequest.on("error", fail);
-        activeRequest.end(body);
+        activeRequest.end(body === "" ? void 0 : body);
       } catch (error) {
         fail(error);
       }
     })();
   });
 }
-function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS, proxy) {
+function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS, proxy, method = "POST") {
   const target = new URL(url);
   const outgoing = {};
   headers.forEach((value, name) => {
     outgoing[name] = value;
   });
-  if (!headers.has("content-length")) {
+  if (method === "POST" && !headers.has("content-length")) {
     outgoing["content-length"] = String(Buffer.byteLength(body));
   }
   if (proxy !== void 0 && !isDirectRoute(proxy)) {
@@ -6427,6 +6427,7 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edg
       target,
       outgoing,
       body,
+      method,
       proxy,
       signal,
       edgeConnectTimeoutMs
@@ -6434,12 +6435,22 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edg
   }
   const edgeTarget = parseEdge(edge);
   if (edgeTarget === void 0) {
-    return requestOnce(target, outgoing, body, void 0, false, signal, 0);
+    return requestOnce(
+      target,
+      outgoing,
+      body,
+      method,
+      void 0,
+      false,
+      signal,
+      0
+    );
   }
   return requestOnce(
     target,
     outgoing,
     body,
+    method,
     edgeTarget,
     true,
     signal,
@@ -6452,6 +6463,7 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edg
       target,
       outgoing,
       body,
+      method,
       void 0,
       true,
       signal,
@@ -10043,6 +10055,12 @@ var Gateway = class {
   // hasGoKeys reports whether the Go tier has a key.
   hasGoKeys() {
     return !this.goPool.isEmpty();
+  }
+  // nextProxyRoute returns the next egress route of the running proxy pool, or
+  // undefined when no proxy route is available. Helper traffic such as the
+  // catalog refresh uses it while free proxies require egress.
+  nextProxyRoute() {
+    return this.proxyPool.next();
   }
   // tierBase returns the base URL of a tier.
   tierBase(tier) {

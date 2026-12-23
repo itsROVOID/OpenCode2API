@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { cloneConfig, DEFAULT_CONFIG } from "../src/config/defaults.js";
 import { Gateway } from "../src/server/gateway.js";
 import { WebUIServer } from "../src/server/admin/server.js";
-import { SessionStore } from "../src/server/admin/session.js";
+import { SessionStore, authVersionOf, SESSION_COOKIE } from "../src/server/admin/session.js";
+import { handleAdminRequest } from "../src/server/admin/routes.js";
 import {
   handleUpdateConfig,
   type IncomingMessageLike,
@@ -109,5 +110,48 @@ describe("admin free proxy configuration", () => {
     assert.equal(response.status, 400);
     assert.equal(gateway.current().free_proxies.enabled, false);
     assert.equal(gateway.current().free_proxies.refresh_seconds, 600);
+  });
+
+  it("reports a catalog sync failure instead of syncing zero models", async () => {
+    const config = cloneConfig(DEFAULT_CONFIG);
+    const gateway = new Gateway(config);
+    const sessions = new SessionStore();
+    const refresher = {
+      refresh: async () => ({
+        ok: false,
+        synced: 0,
+        error: "no working proxy available for model catalog refresh",
+      }),
+    };
+    const server = new WebUIServer(gateway, config, { sessions, refresher });
+    const { token, csrf } = sessions.create(
+      config.webui.username,
+      authVersionOf(config),
+      60,
+    );
+    const response = new MockResponse();
+    const request = {
+      method: "POST",
+      url: "/api/models/sync",
+      headers: {
+        host: "localhost",
+        cookie: `${SESSION_COOKIE}=${token}`,
+        "x-csrf-token": csrf,
+      },
+      socket: { remoteAddress: "127.0.0.1" },
+    };
+    await handleAdminRequest(
+      server,
+      request as never,
+      response as never,
+      new URL("http://localhost/api/models/sync"),
+    );
+
+    assert.equal(response.status, 503);
+    const body = JSON.parse(response.body) as {
+      error: { code: string; message: string };
+    };
+    assert.equal(body.error.code, "models_sync_failed");
+    assert.match(body.error.message, /no working proxy/i);
   });
 });

@@ -173,6 +173,48 @@ describe("Node HTTPS proxy transport", () => {
     }
   });
 
+  it("sends a proxied GET without a request body", async () => {
+    const { tunnel, tlsSocket, httpCalls } = proxyTransportMocks();
+    tunnel.on("write", (chunk: Buffer) => {
+      if (chunk.toString("latin1").startsWith("CONNECT ")) {
+        queueMicrotask(() =>
+          tunnel.emit(
+            "data",
+            Buffer.from("HTTP/1.1 200 Connection Established\r\n\r\n"),
+          ),
+        );
+      }
+    });
+    const proxy = parseProxyUrl("http://proxy.example:8080");
+    assert.ok(proxy);
+
+    try {
+      const response = await sendHttpsWithOpenCodeCiphers(
+        "https://opencode.ai/zen/v1/models",
+        new Headers({ authorization: "Bearer public" }),
+        "",
+        undefined,
+        "",
+        5000,
+        proxy,
+        "GET",
+      );
+      assert.equal(response.status, 200);
+      const request = httpCalls[0]!;
+      assert.equal(request["method"], "GET");
+      assert.equal(request["path"], "/zen/v1/models");
+      assert.equal(
+        (request["createConnection"] as () => FakeSocket)(),
+        tlsSocket,
+      );
+      const headers = request["headers"] as Record<string, string>;
+      assert.equal(headers["authorization"], "Bearer public");
+      assert.equal(headers["content-length"], undefined);
+    } finally {
+      mock.restoreAll();
+    }
+  });
+
   it("rejects a proxy CONNECT failure without leaking proxy credentials", async () => {
     const { tunnel, tlsCalls } = proxyTransportMocks();
     tunnel.on("write", (chunk: Buffer) => {

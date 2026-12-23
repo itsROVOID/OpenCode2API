@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Config } from "../../types/config.js";
 import type { Gateway } from "../gateway.js";
+import type { CatalogRefreshResult } from "../../proxy/catalog-refresh.js";
 import { WEBUI_HTML } from "../../webui/document.js";
 import {
   BANNER_PNG_BASE64,
@@ -120,7 +121,7 @@ export interface WebUIServerOptions {
   sessions?: SessionStore | undefined;
   stateManager?: ServerStateManager | undefined;
   configStore?: ConfigStore | undefined;
-  refresher?: { refresh(): Promise<void> } | undefined;
+  refresher?: { refresh(): Promise<CatalogRefreshResult | void> } | undefined;
 }
 
 // WebUIServer serves the control panel and the admin API.
@@ -129,7 +130,7 @@ export class WebUIServer {
   readonly gateway: Gateway;
   readonly stateManager: ServerStateManager | undefined;
   readonly configStore: ConfigStore | undefined;
-  readonly refresher: { refresh(): Promise<void> } | undefined;
+  readonly refresher: { refresh(): Promise<CatalogRefreshResult | void> } | undefined;
 
   constructor(
     gateway: Gateway,

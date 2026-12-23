@@ -7,6 +7,7 @@ import {
   ProxyPool,
   parseProxyUrl,
   proxyEntriesFromConfig,
+  type ProxyRoute,
 } from "../proxy/proxy-pool.js";
 import { FreeProxyProvider } from "../proxy/free-proxy-provider.js";
 import { Logger } from "../telemetry/logger.js";
@@ -213,6 +214,13 @@ export class Gateway {
   // hasGoKeys reports whether the Go tier has a key.
   hasGoKeys(): boolean {
     return !this.goPool.isEmpty();
+  }
+
+  // nextProxyRoute returns the next egress route of the running proxy pool, or
+  // undefined when no proxy route is available. Helper traffic such as the
+  // catalog refresh uses it while free proxies require egress.
+  nextProxyRoute(): ProxyRoute | undefined {
+    return this.proxyPool.next();
   }
 
   // tierBase returns the base URL of a tier.

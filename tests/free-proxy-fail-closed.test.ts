@@ -90,8 +90,10 @@ describe("free proxy fail-closed egress", () => {
     }) as typeof fetch;
     try {
       const refresher = new CatalogRefresher(gateway, cfg);
-      await refresher.refresh();
+      const result = await refresher.refresh();
       assert.equal(fetched, 0);
+      assert.equal(result.ok, false);
+      assert.match(result.error ?? "", /no working proxy/i);
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -112,6 +112,7 @@ function requestOnce(
   target: URL,
   headers: Record<string, string>,
   body: string,
+  method: "GET" | "POST",
   edge: EdgeTarget | undefined,
   disableKeepAlive: boolean,
   signal: AbortSignal | undefined,
@@ -143,7 +144,7 @@ function requestOnce(
         hostname: target.hostname,
         port: target.port,
         path: `${target.pathname}${target.search}`,
-        method: "POST",
+        method,
         headers: { ...headers },
         ciphers: OPENCODE_TLS_CIPHERS,
         ...(signal !== undefined ? { signal } : {}),
@@ -189,7 +190,7 @@ function requestOnce(
         socket.once("connect", clearConnectTimer);
       });
     }
-    req.end(body);
+    req.end(body === "" ? undefined : body);
   });
 }
 
@@ -262,6 +263,7 @@ function requestViaProxy(
   target: URL,
   headers: Record<string, string>,
   body: string,
+  method: "GET" | "POST",
   proxy: ProxyTarget,
   signal: AbortSignal | undefined,
   timeoutMs: number,
@@ -323,7 +325,7 @@ function requestViaProxy(
             hostname: target.hostname,
             port,
             path: `${target.pathname}${target.search}`,
-            method: "POST",
+            method,
             headers: outgoingHeaders,
             agent: undefined,
             createConnection: () => secureSocket,
@@ -339,7 +341,7 @@ function requestViaProxy(
           },
         );
         activeRequest.on("error", fail);
-        activeRequest.end(body);
+        activeRequest.end(body === "" ? undefined : body);
       } catch (error) {
         fail(error);
       }
@@ -363,13 +365,14 @@ export function sendHttpsWithOpenCodeCiphers(
   edge = "",
   edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS,
   proxy?: ProxyRoute,
+  method: "GET" | "POST" = "POST",
 ): Promise<NodeHttpsResponse> {
   const target = new URL(url);
   const outgoing: Record<string, string> = {};
   headers.forEach((value, name) => {
     outgoing[name] = value;
   });
-  if (!headers.has("content-length")) {
+  if (method === "POST" && !headers.has("content-length")) {
     outgoing["content-length"] = String(Buffer.byteLength(body));
   }
   if (proxy !== undefined && !isDirectRoute(proxy)) {
@@ -377,6 +380,7 @@ export function sendHttpsWithOpenCodeCiphers(
       target,
       outgoing,
       body,
+      method,
       proxy,
       signal,
       edgeConnectTimeoutMs,
@@ -384,12 +388,22 @@ export function sendHttpsWithOpenCodeCiphers(
   }
   const edgeTarget = parseEdge(edge);
   if (edgeTarget === undefined) {
-    return requestOnce(target, outgoing, body, undefined, false, signal, 0);
+    return requestOnce(
+      target,
+      outgoing,
+      body,
+      method,
+      undefined,
+      false,
+      signal,
+      0,
+    );
   }
   return requestOnce(
     target,
     outgoing,
     body,
+    method,
     edgeTarget,
     true,
     signal,
@@ -402,6 +416,7 @@ export function sendHttpsWithOpenCodeCiphers(
       target,
       outgoing,
       body,
+      method,
       undefined,
       true,
       signal,

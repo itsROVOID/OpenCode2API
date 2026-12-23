@@ -116,7 +116,16 @@ export async function handleAdminRequest(
     return;
   }
   if (path === "/api/models/sync" && method === "POST") {
-    await server.refresher?.refresh();
+    const result = await server.refresher?.refresh();
+    if (result !== undefined && !result.ok) {
+      writeAdminError(
+        response,
+        503,
+        "models_sync_failed",
+        result.error ?? "model catalog sync failed",
+      );
+      return;
+    }
     writeAdminJSON(response, 200, {
       synced: true,
       count: server.gateway.catalog.list().length,
