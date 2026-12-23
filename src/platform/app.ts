@@ -28,6 +28,7 @@ export function createPlatformApp(
 ): PlatformApp {
   let state:
     | {
+        gateway: Gateway;
         dispatcher: RequestDispatcher;
         relay: ReturnType<typeof createRelayHandler>;
       }
@@ -37,16 +38,17 @@ export function createPlatformApp(
     if (state === undefined) {
       const config = configFromEnv(env);
       const gateway = new Gateway(config);
+      void gateway.startBackgroundTasks();
       const dispatcher = new RequestDispatcher(() => gateway.serverKeys());
       registerRoutes(dispatcher, gateway);
       const relay = createRelayHandler(relayConfigFromEnv(env));
-      state = { dispatcher, relay };
+      state = { gateway, dispatcher, relay };
     }
     return state;
   };
 
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
-    let current: { dispatcher: RequestDispatcher; relay: ReturnType<typeof createRelayHandler> };
+    let current: { gateway: Gateway; dispatcher: RequestDispatcher; relay: ReturnType<typeof createRelayHandler> };
     try {
       current = initialize();
     } catch (error) {
@@ -73,6 +75,7 @@ export function createPlatformApp(
   return {
     handler,
     close() {
+      state?.gateway.stopBackgroundTasks();
       state?.relay.close();
       state = undefined;
     },

@@ -1,4 +1,5 @@
 import type { Config } from "../types/config.js";
+import { DEFAULT_FREE_PROXY_SOURCES } from "../proxy/free-proxy-sources.js";
 
 export const ANONYMOUS_KEY = "public";
 
@@ -13,6 +14,17 @@ export const DEFAULT_CONFIG: Config = {
   anonymous: false,
   proxies: [],
   proxyfile: "",
+  free_proxies: {
+    enabled: false,
+    sources: [...DEFAULT_FREE_PROXY_SOURCES],
+    countries: [],
+    protocols: ["http", "https", "socks5"],
+    refresh_seconds: 600,
+    test_timeout_ms: 4000,
+    test_concurrency: 20,
+    max_candidates: 300,
+    max_active: 40,
+  },
   upstream: {
     zen: V1_BASE,
     go: "https://opencode.ai/zen/go",
@@ -64,6 +76,12 @@ export function cloneConfig(config: Config): Config {
     zen_keys: [...config.zen_keys],
     go_keys: [...config.go_keys],
     proxies: [...config.proxies],
+    free_proxies: {
+      ...config.free_proxies,
+      sources: [...config.free_proxies.sources],
+      countries: [...config.free_proxies.countries],
+      protocols: [...config.free_proxies.protocols],
+    },
     upstream: { ...config.upstream },
     retry: { ...config.retry },
     models: {

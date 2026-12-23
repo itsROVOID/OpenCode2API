@@ -15,11 +15,13 @@ import {
   type BreakerFailureSnapshot,
 } from "../unlimited/index.js";
 import { ANONYMOUS_CREDENTIAL, type UpstreamResponse } from "./upstream-client.js";
+import type { ProxyPool, ProxyRoute } from "./proxy-pool.js";
 import {
   anonymousUpstreams,
   buildAttemptRecord,
   sendRequest,
   shapeBody,
+  unavailableProxyOutcome,
   type AttemptOutcome,
   type UpstreamLanes,
 } from "./attempt-helpers.js";
@@ -97,6 +99,7 @@ export async function attemptOpenCodeAnonymous(
   requestID: string,
   model: string,
   edge: string,
+  proxy?: ProxyRoute,
 ): Promise<AttemptOutcome> {
   const shaped = shapeBody(body, protocol, baseURL);
   const started = Date.now();
@@ -111,6 +114,7 @@ export async function attemptOpenCodeAnonymous(
       ANONYMOUS_CREDENTIAL,
       timeoutSeconds,
       edge,
+      proxy,
     );
   } catch (caught) {
     error = caught instanceof Error ? caught : new Error(String(caught));
@@ -125,7 +129,7 @@ export async function attemptOpenCodeAnonymous(
     keyID: "anonymous",
     channel: "anonymous",
     anonymous: true,
-    proxyNode: edge,
+    proxyNode: proxy?.label ?? edge,
     status,
     durationMs,
     error,
@@ -154,8 +158,13 @@ export async function runAnonymousLane(params: {
   ids: RequestIDs;
   requestID: string;
   model: string;
+  proxies: ProxyPool;
 }): Promise<AttemptOutcome> {
   const records: UpstreamAttemptRecord[] = [];
+  const unavailable = unavailableProxyOutcome(params.proxies);
+  if (unavailable !== undefined) {
+    return unavailable;
+  }
   const rawCandidates: AnonCandidate[] = anonymousUpstreams(
     params.upstream,
   ).map((baseURL) => ({
@@ -232,6 +241,7 @@ export async function runAnonymousLane(params: {
         },
       };
     }
+    const route = params.proxies.next();
     const result = await attemptOpenCodeAnonymous(
       params.metrics,
       params.timeoutSeconds,
@@ -242,6 +252,7 @@ export async function runAnonymousLane(params: {
       params.requestID,
       params.model,
       lane.edge,
+      route,
     );
     attempts += result.attempts;
     records.push(...result.records);
@@ -279,6 +290,7 @@ export async function runAnonymousLane(params: {
         model: params.model,
         candidate: candidate.baseURL,
         edge: lane.edge,
+        proxy: route?.label ?? "",
         status,
         quota_wall: quotaHit,
         retry_after_ms: parseRateLimitDelayMs(

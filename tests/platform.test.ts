@@ -35,6 +35,28 @@ describe("platform environment configuration", () => {
     assert.equal(cfg.webui.enabled, false, "PaaS PORT deployments default WebUI off");
   });
 
+  it("accepts proxy lists and proxy files from environment variables", () => {
+    const cfg = configFromEnv({
+      PORT: "10000",
+      ANONYMOUS: "true",
+      PROXIES: "http://p1.example:8080, socks5h://u:p@p2.example:1080",
+      PROXYFILE: "proxies.txt",
+    });
+    assert.deepEqual(cfg.proxies, [
+      "http://p1.example:8080",
+      "socks5h://u:p@p2.example:1080",
+    ]);
+    assert.equal(cfg.proxyfile, "proxies.txt");
+
+    const base = cloneConfig(DEFAULT_CONFIG);
+    const applied = applyPlatformEnv(base, {
+      PROXIES: "https://proxy.example:8443",
+      PROXYFILE: "/etc/opencode2api/proxies.txt",
+    });
+    assert.deepEqual(applied.proxies, ["https://proxy.example:8443"]);
+    assert.equal(applied.proxyfile, "/etc/opencode2api/proxies.txt");
+  });
+
   it("honours explicit LISTEN and WEBUI_ENABLED overrides", () => {
     const cfg = configFromEnv({
       LISTEN: "127.0.0.1:9000",
@@ -58,6 +80,20 @@ describe("platform environment configuration", () => {
     assert.equal(applied.listen, ":::2500");
     assert.equal(applied.webui.enabled, false);
     assert.equal(applied.webui.listen, "0.0.0.0:8500");
+  });
+
+  it("rejects invalid free proxy and proxy environment values", () => {
+    assert.throws(
+      () => configFromEnv({ FREE_PROXY_REFRESH_SECONDS: "0" }),
+      /free_proxies\.refresh_seconds/,
+    );
+    assert.throws(
+      () =>
+        applyPlatformEnv(cloneConfig(DEFAULT_CONFIG), {
+          PROXIES: "ftp://proxy.example:21",
+        }),
+      /proxy/i,
+    );
   });
 
   it("relay config honours Render's PORT and host defaults", () => {

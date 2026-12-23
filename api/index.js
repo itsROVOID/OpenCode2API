@@ -1,3 +1,328 @@
+// src/proxy/free-proxy-sources.ts
+var FREE_PROXY_SOURCE_HOSTS = [
+  "cdn.jsdelivr.net",
+  "raw.githubusercontent.com"
+];
+var FREE_PROXY_PROTOCOLS = ["http", "https", "socks5", "socks5h"];
+var MAX_FREE_PROXY_COUNTRIES = 32;
+var MAX_FREE_PROXY_SOURCES = 64;
+var MAX_FREE_PROXY_SOURCE_URLS = 64;
+var FREE_PROXY_ALL_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json";
+var FREE_PROXY_COUNTRY_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json";
+var DEFAULT_FREE_PROXY_SOURCES = [
+  FREE_PROXY_COUNTRY_SOURCE,
+  FREE_PROXY_ALL_SOURCE
+];
+function isValidIpv4(value) {
+  const parts = value.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+  return parts.every(
+    (part) => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255
+  );
+}
+function isValidIpv6(raw) {
+  if (!raw.includes(":") || raw.includes("%")) {
+    return false;
+  }
+  let value = raw;
+  const lastColon = value.lastIndexOf(":");
+  if (value.slice(lastColon + 1).includes(".")) {
+    const embedded = value.slice(lastColon + 1);
+    if (!isValidIpv4(embedded)) {
+      return false;
+    }
+    value = `${value.slice(0, lastColon + 1)}0:0`;
+  }
+  const halves = value.split("::");
+  if (halves.length > 2) {
+    return false;
+  }
+  const split = (part) => part === "" ? [] : part.split(":");
+  const groups = [
+    ...split(halves[0] ?? ""),
+    ...halves.length === 2 ? split(halves[1] ?? "") : []
+  ];
+  if (groups.some((group) => !/^[0-9a-fA-F]{1,4}$/.test(group))) {
+    return false;
+  }
+  return halves.length === 2 ? groups.length < 8 : groups.length === 8;
+}
+function ipVersionOf(value) {
+  if (isValidIpv4(value)) {
+    return 4;
+  }
+  if (isValidIpv6(value)) {
+    return 6;
+  }
+  return 0;
+}
+function parseIpv4Parts(value) {
+  const parts = value.split(".").map(Number);
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 0];
+}
+function isPublicIpv4(value) {
+  if (!isValidIpv4(value)) {
+    return false;
+  }
+  const [a, b] = parseIpv4Parts(value);
+  if (a === 0 || a === 10 || a === 127 || a >= 224) {
+    return false;
+  }
+  if (a === 100 && b >= 64 && b <= 127) {
+    return false;
+  }
+  if (a === 169 && b === 254) {
+    return false;
+  }
+  if (a === 172 && b >= 16 && b <= 31) {
+    return false;
+  }
+  if (a === 192 && b === 168) {
+    return false;
+  }
+  if (a === 198 && (b === 18 || b === 19)) {
+    return false;
+  }
+  return true;
+}
+function ipv6Groups(raw) {
+  if (!isValidIpv6(raw)) {
+    return void 0;
+  }
+  let value = raw;
+  const lastColon = value.lastIndexOf(":");
+  if (value.slice(lastColon + 1).includes(".")) {
+    const [a, b, c, d] = parseIpv4Parts(value.slice(lastColon + 1));
+    value = `${value.slice(0, lastColon + 1)}${(a << 8 | b).toString(16)}:${(c << 8 | d).toString(16)}`;
+  }
+  const halves = value.split("::");
+  const split = (part) => part === "" ? [] : part.split(":");
+  const left = split(halves[0] ?? "");
+  const right = halves.length === 2 ? split(halves[1] ?? "") : [];
+  const fill = 8 - left.length - right.length;
+  const groups = [
+    ...left,
+    ...Array(Math.max(fill, 0)).fill("0"),
+    ...right
+  ];
+  return groups.slice(0, 8).map((group) => Number.parseInt(group, 16));
+}
+function isPublicIpv6(raw) {
+  const groups = ipv6Groups(raw);
+  if (groups === void 0) {
+    return false;
+  }
+  const first = groups[0] ?? 0;
+  if (groups.every((group) => group === 0)) {
+    return false;
+  }
+  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) {
+    return false;
+  }
+  if ((first & 65024) === 64512) {
+    return false;
+  }
+  if ((first & 65472) === 65152) {
+    return false;
+  }
+  if ((first & 65280) === 65280) {
+    return false;
+  }
+  const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 65535;
+  const nat64 = first === 100 && groups[1] === 65435 && groups.slice(2, 6).every((group) => group === 0);
+  if (mapped || nat64) {
+    const hi = groups[6] ?? 0;
+    const lo = groups[7] ?? 0;
+    const embedded = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    return isPublicIpv4(embedded);
+  }
+  return true;
+}
+function isAllowedFreeProxySource(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") {
+    return false;
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!FREE_PROXY_SOURCE_HOSTS.includes(host)) {
+    return false;
+  }
+  return parsed.pathname.toLowerCase().endsWith(".json");
+}
+var COUNTRY_TEMPLATE = "{cc}";
+function buildFreeProxySourceUrls(sources, countries) {
+  const templates = sources.filter((source) => source.includes(COUNTRY_TEMPLATE));
+  const plain = sources.filter((source) => !source.includes(COUNTRY_TEMPLATE));
+  const codes = countries.map((country) => country.trim().toLowerCase()).filter((country) => /^[a-z]{2}$/.test(country));
+  const candidates = [];
+  if (codes.length > 0 && templates.length > 0) {
+    for (const template of templates) {
+      for (const code of codes) {
+        candidates.push(template.split(COUNTRY_TEMPLATE).join(code));
+      }
+    }
+  } else {
+    candidates.push(...plain);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const urls = [];
+  for (const url of candidates) {
+    if (!isAllowedFreeProxySource(url) || seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    urls.push(url);
+    if (urls.length >= MAX_FREE_PROXY_SOURCE_URLS) {
+      break;
+    }
+  }
+  return urls;
+}
+function recordString(value, key) {
+  const entry = value[key];
+  return typeof entry === "string" ? entry : void 0;
+}
+function extractFreeProxyUrls(text, options) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("invalid free proxy source JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("invalid free proxy source JSON");
+  }
+  const protocols = new Set(
+    options.protocols.map((protocol) => protocol.trim().toLowerCase())
+  );
+  const countries = new Set(
+    options.countries.map((country) => country.trim().toUpperCase())
+  );
+  const limit = Math.max(0, Math.floor(options.maxCandidates));
+  const seen = /* @__PURE__ */ new Set();
+  const urls = [];
+  for (const raw of parsed) {
+    if (urls.length >= limit) {
+      break;
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      continue;
+    }
+    const record = raw;
+    const protocol = recordString(record, "protocol")?.trim().toLowerCase();
+    if (protocol === void 0 || !protocols.has(protocol)) {
+      continue;
+    }
+    if (!FREE_PROXY_PROTOCOLS.includes(protocol)) {
+      continue;
+    }
+    const ip = recordString(record, "ip")?.trim();
+    const ipVersion = ip === void 0 ? 0 : ipVersionOf(ip);
+    if (ip === void 0 || ipVersion === 0) {
+      continue;
+    }
+    if (ipVersion === 4 ? !isPublicIpv4(ip) : !isPublicIpv6(ip)) {
+      continue;
+    }
+    const port = record["port"];
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+      continue;
+    }
+    if (countries.size > 0) {
+      const code = recordString(record, "country_code")?.trim().toUpperCase();
+      if (code === void 0 || !countries.has(code)) {
+        continue;
+      }
+    }
+    const host = ipVersion === 6 ? `[${ip}]` : ip;
+    const url = `${protocol}://${host}:${port}`;
+    if (seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
+}
+var DEFAULT_FREE_PROXY_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+async function readCappedText(response, maxBytes) {
+  const body = response.body;
+  if (body === null) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new Error("free proxy source response exceeds size limit");
+    }
+    return text;
+  }
+  const reader = body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (value !== void 0) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => void 0);
+        throw new Error("free proxy source response exceeds size limit");
+      }
+      chunks.push(value);
+    }
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+async function fetchFreeProxySource(url, options) {
+  if (!isAllowedFreeProxySource(url)) {
+    throw new Error("free proxy source URL is not allowed");
+  }
+  const maxBytes = options.maxBytes ?? DEFAULT_FREE_PROXY_SOURCE_MAX_BYTES;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: { accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw new Error(`free proxy source returned HTTP ${response.status}`);
+    }
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => void 0);
+      throw new Error("free proxy source response exceeds size limit");
+    }
+    return await readCappedText(response, maxBytes);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("free proxy source request timed out");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // src/config/defaults.ts
 var V1_BASE = "https://opencode.ai/zen";
 var DEFAULT_CONFIG = {
@@ -9,6 +334,17 @@ var DEFAULT_CONFIG = {
   anonymous: false,
   proxies: [],
   proxyfile: "",
+  free_proxies: {
+    enabled: false,
+    sources: [...DEFAULT_FREE_PROXY_SOURCES],
+    countries: [],
+    protocols: ["http", "https", "socks5"],
+    refresh_seconds: 600,
+    test_timeout_ms: 4e3,
+    test_concurrency: 20,
+    max_candidates: 300,
+    max_active: 40
+  },
   upstream: {
     zen: V1_BASE,
     go: "https://opencode.ai/zen/go",
@@ -59,6 +395,12 @@ function cloneConfig(config) {
     zen_keys: [...config.zen_keys],
     go_keys: [...config.go_keys],
     proxies: [...config.proxies],
+    free_proxies: {
+      ...config.free_proxies,
+      sources: [...config.free_proxies.sources],
+      countries: [...config.free_proxies.countries],
+      protocols: [...config.free_proxies.protocols]
+    },
     upstream: { ...config.upstream },
     retry: { ...config.retry },
     models: {
@@ -151,6 +493,127 @@ function getEnvGoKeys(envSource = process.env, includeFile = true) {
 
 // src/config/normalize.ts
 import { dirname, resolve as resolve2 } from "node:path";
+
+// src/proxy/proxy-pool.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+var PROXY_SCHEMES = ["http", "https", "socks5", "socks5h"];
+var DEFAULT_PORTS = {
+  http: 80,
+  https: 443,
+  socks5: 1080,
+  socks5h: 1080
+};
+function invalidProxyUrl() {
+  return new Error("invalid proxy URL");
+}
+function decodePart(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw invalidProxyUrl();
+  }
+}
+function parseProxyUrl(raw) {
+  const value = raw.trim();
+  if (value === "" || value.toLowerCase() === "direct") {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw invalidProxyUrl();
+  }
+  const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
+  if (!PROXY_SCHEMES.includes(scheme)) {
+    throw new Error(`unsupported proxy scheme: ${scheme || "(none)"}`);
+  }
+  const proxyScheme = scheme;
+  if (parsed.hostname === "") {
+    throw invalidProxyUrl();
+  }
+  const port = parsed.port === "" ? DEFAULT_PORTS[proxyScheme] : Number(parsed.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw invalidProxyUrl();
+  }
+  const hostname = parsed.hostname;
+  const username = parsed.username === "" ? void 0 : decodePart(parsed.username);
+  const password = parsed.password === "" ? void 0 : decodePart(parsed.password);
+  return {
+    scheme: proxyScheme,
+    hostname,
+    port,
+    ...username !== void 0 ? { username } : {},
+    ...password !== void 0 ? { password } : {},
+    label: `${hostname}:${port}`
+  };
+}
+function readProxyFile(path) {
+  return readFileSync2(path, "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+}
+function proxyEntriesFromConfig(proxies, proxyfile) {
+  const fileEntries = proxyfile.trim() === "" ? [] : readProxyFile(proxyfile);
+  return [...proxies, ...fileEntries];
+}
+var ProxyPool = class {
+  #staticRoutes;
+  #requireProxy;
+  #dynamicTargets = [];
+  #cursor = 0;
+  constructor(entries, options = {}) {
+    this.#requireProxy = options.requireProxy === true;
+    const routes = [];
+    for (const entry of entries) {
+      const target = parseProxyUrl(entry);
+      if (target === void 0) {
+        if (!this.#requireProxy) {
+          routes.push({ direct: true, label: "direct" });
+        }
+      } else {
+        routes.push(target);
+      }
+    }
+    this.#staticRoutes = routes;
+  }
+  get size() {
+    const staticProxies = this.#staticRoutes.filter(
+      (route) => !("direct" in route)
+    ).length;
+    return staticProxies + this.#dynamicTargets.length;
+  }
+  allowsDirect() {
+    if (this.#requireProxy) {
+      return false;
+    }
+    const routes = this.#routes();
+    return routes.length === 0 || routes.some((route) => "direct" in route);
+  }
+  unavailableReason() {
+    if (this.#requireProxy && this.size === 0) {
+      return "no working proxy available for upstream egress";
+    }
+    return void 0;
+  }
+  setDynamicTargets(targets) {
+    this.#dynamicTargets = [...targets];
+    this.#cursor = 0;
+  }
+  next() {
+    const routes = this.#routes();
+    if (routes.length === 0) {
+      return void 0;
+    }
+    const route = routes[this.#cursor % routes.length];
+    this.#cursor = (this.#cursor + 1) % routes.length;
+    return route;
+  }
+  #routes() {
+    return [...this.#staticRoutes, ...this.#dynamicTargets];
+  }
+};
+function isDirectRoute(route) {
+  return "direct" in route;
+}
 
 // src/protocol/sha256.ts
 var K = new Uint32Array([
@@ -378,16 +841,127 @@ function validateUrl(name, raw) {
   }
 }
 function validateProxyScheme(raw) {
-  let parsed;
   try {
-    parsed = new URL(raw);
-  } catch {
-    throw new ConfigError(`invalid proxy URL "${raw}"`);
+    parseProxyUrl(raw);
+  } catch (error) {
+    throw new ConfigError(
+      error instanceof Error ? error.message : "invalid proxy URL"
+    );
   }
-  const scheme = parsed.protocol.replace(":", "").toLowerCase();
-  if (!["http", "https", "socks5", "socks5h"].includes(scheme)) {
-    throw new ConfigError(`unsupported proxy scheme "${scheme}"`);
+}
+function normalizeFreeProxies(incoming) {
+  const defaults = DEFAULT_CONFIG.free_proxies;
+  const raw = incoming ?? defaults;
+  const sources = trimList(raw.sources ?? defaults.sources);
+  if (sources.length > MAX_FREE_PROXY_SOURCES) {
+    throw new ConfigError(
+      `free_proxies.sources must contain at most ${MAX_FREE_PROXY_SOURCES} URLs`
+    );
   }
+  for (const source of sources) {
+    if (!isAllowedFreeProxySource(source)) {
+      throw new ConfigError(
+        "free_proxies.sources must be https JSON URLs on an allowlisted host"
+      );
+    }
+  }
+  const countries = [];
+  for (const rawCountry of raw.countries ?? defaults.countries) {
+    const code = rawCountry.trim().toUpperCase();
+    if (code === "") {
+      continue;
+    }
+    if (!/^[A-Z]{2}$/.test(code)) {
+      throw new ConfigError(
+        "free_proxies.countries must be two-letter country codes"
+      );
+    }
+    if (!countries.includes(code)) {
+      if (countries.length >= MAX_FREE_PROXY_COUNTRIES) {
+        throw new ConfigError(
+          `free_proxies.countries must contain at most ${MAX_FREE_PROXY_COUNTRIES} codes`
+        );
+      }
+      countries.push(code);
+    }
+  }
+  const protocols = [];
+  for (const rawProtocol of raw.protocols ?? defaults.protocols) {
+    const scheme = rawProtocol.trim().toLowerCase();
+    if (scheme === "") {
+      continue;
+    }
+    if (!FREE_PROXY_PROTOCOLS.includes(scheme)) {
+      throw new ConfigError(
+        "free_proxies.protocols must be http, https, socks5, or socks5h"
+      );
+    }
+    if (!protocols.includes(scheme)) {
+      protocols.push(scheme);
+    }
+  }
+  const enabled = raw.enabled ?? defaults.enabled;
+  const refreshSeconds = raw.refresh_seconds ?? defaults.refresh_seconds;
+  const testTimeoutMs = raw.test_timeout_ms ?? defaults.test_timeout_ms;
+  const testConcurrency = raw.test_concurrency ?? defaults.test_concurrency;
+  const maxCandidates = raw.max_candidates ?? defaults.max_candidates;
+  const maxActive = raw.max_active ?? defaults.max_active;
+  if (refreshSeconds < 10 || refreshSeconds > 86400) {
+    throw new ConfigError(
+      "free_proxies.refresh_seconds must be between 10 and 86400"
+    );
+  }
+  if (testTimeoutMs < 100 || testTimeoutMs > 6e4) {
+    throw new ConfigError(
+      "free_proxies.test_timeout_ms must be between 100 and 60000"
+    );
+  }
+  if (testConcurrency < 1 || testConcurrency > 200) {
+    throw new ConfigError(
+      "free_proxies.test_concurrency must be between 1 and 200"
+    );
+  }
+  if (maxCandidates < 1 || maxCandidates > 5e3) {
+    throw new ConfigError(
+      "free_proxies.max_candidates must be between 1 and 5000"
+    );
+  }
+  if (maxActive < 1 || maxActive > 1e3) {
+    throw new ConfigError("free_proxies.max_active must be between 1 and 1000");
+  }
+  if (maxActive > maxCandidates) {
+    throw new ConfigError(
+      "free_proxies.max_active must not exceed max_candidates"
+    );
+  }
+  if (enabled) {
+    if (sources.length === 0) {
+      throw new ConfigError(
+        "free_proxies.sources must contain at least one source URL when free_proxies is enabled"
+      );
+    }
+    if (protocols.length === 0) {
+      throw new ConfigError(
+        "free_proxies.protocols must contain at least one protocol when free_proxies is enabled"
+      );
+    }
+    if (countries.length === 0 && !sources.some((source) => !source.includes("{cc}"))) {
+      throw new ConfigError(
+        "free_proxies.countries must be set when free_proxies.sources only contains {cc} templates"
+      );
+    }
+  }
+  return {
+    enabled,
+    sources,
+    countries,
+    protocols,
+    refresh_seconds: refreshSeconds,
+    test_timeout_ms: testTimeoutMs,
+    test_concurrency: testConcurrency,
+    max_candidates: maxCandidates,
+    max_active: maxActive
+  };
 }
 function normalizeConfig(config, configPath = "") {
   const normalized = { ...config };
@@ -400,6 +974,7 @@ function normalizeConfig(config, configPath = "") {
   normalized.go_keys = trimList(normalized.go_keys);
   normalized.proxies = trimList(normalized.proxies);
   normalized.proxyfile = normalized.proxyfile.trim();
+  normalized.free_proxies = normalizeFreeProxies(normalized.free_proxies);
   const envServerKeys = getEnvClientKeys();
   for (const key of envServerKeys) {
     if (!normalized.server_keys.includes(key)) {
@@ -509,7 +1084,7 @@ function normalizeConfig(config, configPath = "") {
     }
   }
   for (const proxy of normalized.proxies) {
-    if (proxy !== "direct") {
+    if (proxy.toLowerCase() !== "direct") {
       validateProxyScheme(proxy);
     }
   }
@@ -563,6 +1138,39 @@ function assignKeyList(target, incoming) {
     }
   }
 }
+function splitListEnv(raw) {
+  if (raw === void 0 || raw.trim() === "") {
+    return void 0;
+  }
+  return raw.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+}
+function applyFreeProxyEnv(config, env) {
+  const fp = config.free_proxies;
+  const enabled = env["FREE_PROXIES"];
+  if (enabled !== void 0 && enabled.trim() !== "") {
+    fp.enabled = boolEnv(enabled, fp.enabled);
+  }
+  const countries = splitListEnv(env["FREE_PROXY_COUNTRIES"]);
+  if (countries !== void 0) {
+    fp.countries = countries.map((country) => country.toUpperCase());
+  }
+  const protocols = splitListEnv(env["FREE_PROXY_PROTOCOLS"]);
+  if (protocols !== void 0) {
+    fp.protocols = protocols.map((protocol) => protocol.toLowerCase());
+  }
+  const sources = splitListEnv(env["FREE_PROXY_SOURCES"]);
+  if (sources !== void 0) {
+    fp.sources = sources;
+  }
+  fp.refresh_seconds = intEnv(
+    env["FREE_PROXY_REFRESH_SECONDS"],
+    fp.refresh_seconds
+  );
+  fp.test_timeout_ms = intEnv(
+    env["FREE_PROXY_TIMEOUT_MS"],
+    fp.test_timeout_ms
+  );
+}
 function configFromEnv(env = process.env) {
   const config = cloneConfig(DEFAULT_CONFIG);
   const port = env["PORT"]?.trim();
@@ -579,6 +1187,14 @@ function configFromEnv(env = process.env) {
     env["ANONYMOUS"] ?? env["OPENCODE_ANONYMOUS"],
     config.anonymous
   );
+  const proxiesEnv = env["PROXIES"]?.trim();
+  if (proxiesEnv !== void 0 && proxiesEnv !== "") {
+    config.proxies = proxiesEnv.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+  }
+  const proxyFileEnv = env["PROXYFILE"]?.trim();
+  if (proxyFileEnv !== void 0 && proxyFileEnv !== "") {
+    config.proxyfile = proxyFileEnv;
+  }
   if (env["UPSTREAM_ZEN"]?.trim()) {
     config.upstream.zen = env["UPSTREAM_ZEN"].trim();
   }
@@ -588,6 +1204,7 @@ function configFromEnv(env = process.env) {
   if (env["UPSTREAM_ANONYMOUS"]?.trim()) {
     config.upstream.anonymous = env["UPSTREAM_ANONYMOUS"].trim();
   }
+  applyFreeProxyEnv(config, env);
   const prefer = env["PREFER"]?.trim().toLowerCase();
   if (prefer === "zen" || prefer === "go") {
     config.prefer = prefer;
@@ -5100,8 +5717,430 @@ async function peekErrorBody(stream, maxBytes = 4096) {
 }
 
 // src/proxy/node-https.ts
+import http from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { isIP as isIP2 } from "node:net";
+import tls2 from "node:tls";
+
+// src/proxy/proxy-tunnel.ts
+import { lookup } from "node:dns/promises";
+import net, { isIP } from "node:net";
+import tls from "node:tls";
+var HANDSHAKE_LIMIT_BYTES = 16 * 1024;
+function abortError() {
+  const error = new Error("This operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+function proxyConnectError(message) {
+  return Object.assign(new Error(message), { code: "EPROXYCONNECT" });
+}
+function bareHostname(hostname) {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+}
+var HandshakeReader = class {
+  #socket;
+  #buffer = Buffer.alloc(0);
+  #pending;
+  #failure;
+  constructor(socket) {
+    this.#socket = socket;
+    socket.on("data", this.#onData);
+    socket.on("error", this.#onError);
+    socket.on("close", this.#onClose);
+  }
+  #onData = (chunk) => {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    this.#buffer = Buffer.concat([this.#buffer, bytes]);
+    if (this.#buffer.length > HANDSHAKE_LIMIT_BYTES) {
+      const pending = this.#pending;
+      this.#pending = void 0;
+      this.#buffer = Buffer.alloc(0);
+      pending?.reject(proxyConnectError("proxy handshake response too large"));
+      return;
+    }
+    this.#flush();
+  };
+  #onError = (error) => {
+    this.#failure = error;
+    this.#flush();
+  };
+  #onClose = () => {
+    if (this.#failure === void 0) {
+      this.#failure = proxyConnectError("proxy closed the connection during handshake");
+    }
+    this.#flush();
+  };
+  #flush() {
+    const pending = this.#pending;
+    if (pending === void 0) {
+      return;
+    }
+    if (pending.kind === "atLeast") {
+      if (this.#buffer.length < pending.length && this.#failure === void 0) {
+        return;
+      }
+      this.#pending = void 0;
+      if (this.#buffer.length < pending.length) {
+        pending.reject(this.#failure ?? new Error("proxy handshake failed"));
+        return;
+      }
+      const data2 = this.#buffer.subarray(0, pending.length);
+      this.#buffer = this.#buffer.subarray(pending.length);
+      pending.resolve(data2);
+      return;
+    }
+    const index = this.#buffer.indexOf(pending.delimiter);
+    if (index === -1 && this.#failure === void 0) {
+      if (this.#buffer.length > pending.limit) {
+        this.#pending = void 0;
+        pending.reject(proxyConnectError("proxy handshake response too large"));
+      }
+      return;
+    }
+    this.#pending = void 0;
+    if (index === -1) {
+      pending.reject(this.#failure ?? new Error("proxy handshake failed"));
+      return;
+    }
+    const end = index + pending.delimiter.length;
+    if (end > pending.limit) {
+      pending.reject(proxyConnectError("proxy handshake response too large"));
+      return;
+    }
+    const data = this.#buffer.subarray(0, end);
+    this.#buffer = this.#buffer.subarray(end);
+    pending.resolve(data);
+  }
+  readAtLeast(length) {
+    if (this.#failure !== void 0 && this.#buffer.length < length) {
+      return Promise.reject(this.#failure);
+    }
+    if (this.#buffer.length >= length) {
+      const data = this.#buffer.subarray(0, length);
+      this.#buffer = this.#buffer.subarray(length);
+      return Promise.resolve(data);
+    }
+    return new Promise((resolve3, reject) => {
+      this.#pending = { kind: "atLeast", length, resolve: resolve3, reject };
+    });
+  }
+  readUntil(delimiter, limit) {
+    const token = Buffer.from(delimiter, "latin1");
+    const index = this.#buffer.indexOf(token);
+    if (index !== -1) {
+      const end = index + token.length;
+      if (end > limit) {
+        return Promise.reject(
+          proxyConnectError("proxy handshake response too large")
+        );
+      }
+      const data = this.#buffer.subarray(0, end);
+      this.#buffer = this.#buffer.subarray(end);
+      return Promise.resolve(data);
+    }
+    if (this.#failure !== void 0) {
+      return Promise.reject(this.#failure);
+    }
+    if (this.#buffer.length > limit) {
+      return Promise.reject(proxyConnectError("proxy handshake response too large"));
+    }
+    return new Promise((resolve3, reject) => {
+      this.#pending = { kind: "until", delimiter: token, limit, resolve: resolve3, reject };
+    });
+  }
+  dispose() {
+    this.#socket.off("data", this.#onData);
+    this.#socket.off("error", this.#onError);
+    this.#socket.off("close", this.#onClose);
+    const leftover = this.#buffer;
+    this.#buffer = Buffer.alloc(0);
+    return leftover;
+  }
+};
+function waitForConnect(socket) {
+  return new Promise((resolve3, reject) => {
+    const onConnect = () => {
+      cleanup();
+      resolve3(socket);
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(proxyConnectError("proxy closed the connection during connect"));
+    };
+    const cleanup = () => {
+      socket.off("connect", onConnect);
+      socket.off("error", onError);
+      socket.off("close", onClose);
+    };
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
+    socket.once("close", onClose);
+  });
+}
+function wrapHttpsProxy(socket, proxy, signal) {
+  return new Promise((resolve3, reject) => {
+    const host = bareHostname(proxy.hostname);
+    const secure = tls.connect({
+      socket,
+      ...isIP(host) === 0 ? { servername: host } : {}
+    });
+    const onSecure = () => {
+      cleanup();
+      resolve3(secure);
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(proxyConnectError("proxy closed during TLS handshake"));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(abortError());
+    };
+    const cleanup = () => {
+      secure.off("secureConnect", onSecure);
+      secure.off("error", onError);
+      secure.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    secure.once("secureConnect", onSecure);
+    secure.once("error", onError);
+    secure.once("close", onClose);
+  });
+}
+async function httpConnectHandshake(socket, proxy, host, port, reader) {
+  const hostLabel = isIP(host) === 6 ? `[${host}]` : host;
+  const authority = `${hostLabel}:${port}`;
+  let request = `CONNECT ${authority} HTTP/1.1\r
+Host: ${authority}\r
+`;
+  if (proxy.username !== void 0 || proxy.password !== void 0) {
+    const credentials = `${proxy.username ?? ""}:${proxy.password ?? ""}`;
+    request += `Proxy-Authorization: Basic ${Buffer.from(credentials).toString("base64")}\r
+`;
+  }
+  request += "\r\n";
+  socket.write(request);
+  const head = await reader.readUntil("\r\n\r\n", HANDSHAKE_LIMIT_BYTES);
+  const statusLine = head.toString("latin1").split("\r\n", 1)[0] ?? "";
+  const match = /^HTTP\/\d(?:\.\d)?\s+(\d{3})\b/.exec(statusLine);
+  const status = match === null ? 0 : Number(match[1]);
+  if (status < 200 || status >= 300) {
+    throw proxyConnectError(
+      `proxy ${proxy.label} CONNECT failed with status ${status === 0 ? "unknown" : status}`
+    );
+  }
+}
+async function socks5Handshake(socket, proxy, host, port, reader) {
+  const hasAuth = proxy.username !== void 0 || proxy.password !== void 0;
+  const methods = hasAuth ? [0, 2] : [0];
+  socket.write(Buffer.from([5, methods.length, ...methods]));
+  const greeting = await reader.readAtLeast(2);
+  if (greeting[0] !== 5) {
+    throw proxyConnectError(`proxy ${proxy.label} returned an invalid SOCKS5 greeting`);
+  }
+  const method = greeting[1];
+  if (method === 255) {
+    throw proxyConnectError(`proxy ${proxy.label} rejected all SOCKS5 auth methods`);
+  }
+  if (method === 2) {
+    if (!hasAuth) {
+      throw proxyConnectError(`proxy ${proxy.label} requires SOCKS5 authentication`);
+    }
+    const username = Buffer.from(proxy.username ?? "", "utf8");
+    const password = Buffer.from(proxy.password ?? "", "utf8");
+    if (username.length > 255 || password.length > 255) {
+      throw proxyConnectError(`proxy ${proxy.label} SOCKS5 credentials are too long`);
+    }
+    socket.write(
+      Buffer.concat([
+        Buffer.from([1, username.length]),
+        username,
+        Buffer.from([password.length]),
+        password
+      ])
+    );
+    const auth = await reader.readAtLeast(2);
+    if (auth[0] !== 1 || auth[1] !== 0) {
+      throw proxyConnectError(`proxy ${proxy.label} rejected SOCKS5 authentication`);
+    }
+  } else if (method !== 0) {
+    throw proxyConnectError(
+      `proxy ${proxy.label} selected unsupported SOCKS5 auth method ${method}`
+    );
+  }
+  let address;
+  const literalFamily = isIP(host);
+  if (literalFamily === 4) {
+    address = Buffer.concat([Buffer.from([1]), Buffer.from(host.split(".").map(Number))]);
+  } else if (literalFamily === 6) {
+    const groups = expandIpv6(host);
+    address = Buffer.concat([Buffer.from([4]), groups]);
+  } else if (proxy.scheme === "socks5h") {
+    const name = Buffer.from(host, "utf8");
+    if (name.length > 255) {
+      throw proxyConnectError(`proxy ${proxy.label} target hostname is too long`);
+    }
+    address = Buffer.concat([Buffer.from([3, name.length]), name]);
+  } else {
+    const resolved = await lookup(host);
+    if (resolved.family === 6) {
+      address = Buffer.concat([Buffer.from([4]), expandIpv6(resolved.address)]);
+    } else {
+      address = Buffer.concat([
+        Buffer.from([1]),
+        Buffer.from(resolved.address.split(".").map(Number))
+      ]);
+    }
+  }
+  const portBytes = Buffer.alloc(2);
+  portBytes.writeUInt16BE(port, 0);
+  socket.write(Buffer.concat([Buffer.from([5, 1, 0]), address, portBytes]));
+  const reply = await reader.readAtLeast(4);
+  if (reply[0] !== 5) {
+    throw proxyConnectError(`proxy ${proxy.label} returned an invalid SOCKS5 reply`);
+  }
+  if (reply[1] !== 0) {
+    throw proxyConnectError(
+      `proxy ${proxy.label} SOCKS5 CONNECT failed with code ${reply[1]}`
+    );
+  }
+  const atyp = reply[3];
+  if (atyp === 1) {
+    await reader.readAtLeast(6);
+  } else if (atyp === 4) {
+    await reader.readAtLeast(18);
+  } else if (atyp === 3) {
+    const length = await reader.readAtLeast(1);
+    await reader.readAtLeast(length[0] + 2);
+  } else {
+    throw proxyConnectError(
+      `proxy ${proxy.label} returned unsupported SOCKS5 address type ${atyp}`
+    );
+  }
+}
+function expandIpv6(address) {
+  let value = address;
+  const lastColon = value.lastIndexOf(":");
+  if (value.slice(lastColon + 1).includes(".")) {
+    const octets = value.slice(lastColon + 1).split(".").map(Number);
+    const hi = (octets[0] ?? 0) << 8 | (octets[1] ?? 0);
+    const lo = (octets[2] ?? 0) << 8 | (octets[3] ?? 0);
+    value = `${value.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+  const [left, right] = value.split("::");
+  const leftParts = left === void 0 || left === "" ? [] : left.split(":");
+  const rightParts = right === void 0 || right === "" ? [] : right.split(":");
+  const fill = 8 - leftParts.length - rightParts.length;
+  const parts = [...leftParts, ...Array(Math.max(fill, 0)).fill("0"), ...rightParts];
+  const buffer = Buffer.alloc(16);
+  for (let index = 0; index < 8; index += 1) {
+    buffer.writeUInt16BE(Number.parseInt(parts[index] ?? "0", 16), index * 2);
+  }
+  return buffer;
+}
+function openProxyTunnel(proxy, host, port, signal, timeoutMs = 0) {
+  if (signal?.aborted === true) {
+    return Promise.reject(abortError());
+  }
+  return new Promise((resolve3, reject) => {
+    let socket;
+    let settled = false;
+    let timer;
+    const cleanup = () => {
+      if (timer !== void 0) {
+        clearTimeout(timer);
+        timer = void 0;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const fail = (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      socket?.destroy();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    const succeed = (result) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve3(result);
+    };
+    const onAbort = () => {
+      fail(abortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        fail(
+          Object.assign(
+            new Error(`proxy ${proxy.label} connect timed out`),
+            { code: "EPROXYCONNECTTIMEOUT" }
+          )
+        );
+      }, timeoutMs);
+    }
+    void (async () => {
+      try {
+        const tcp = net.connect({
+          host: bareHostname(proxy.hostname),
+          port: proxy.port
+        });
+        socket = tcp;
+        await waitForConnect(tcp);
+        if (settled) {
+          tcp.destroy();
+          return;
+        }
+        let transport = tcp;
+        if (proxy.scheme === "https") {
+          transport = await wrapHttpsProxy(tcp, proxy, signal);
+          socket = transport;
+          if (settled) {
+            transport.destroy();
+            return;
+          }
+        }
+        const reader = new HandshakeReader(transport);
+        try {
+          if (proxy.scheme === "socks5" || proxy.scheme === "socks5h") {
+            const literal = bareHostname(host);
+            const connectHost = isIP(literal) !== 0 ? literal : host;
+            await socks5Handshake(transport, proxy, connectHost, port, reader);
+          } else {
+            await httpConnectHandshake(transport, proxy, host, port, reader);
+          }
+        } catch (error) {
+          reader.dispose();
+          throw error;
+        }
+        const leftover = reader.dispose();
+        if (leftover.length > 0) {
+          transport.unshift(leftover);
+        }
+        succeed(transport);
+      } catch (error) {
+        fail(error);
+      }
+    })();
+  });
+}
+
+// src/proxy/node-https.ts
 var OPENCODE_TLS_CIPHERS = [
   "TLS_AES_128_GCM_SHA256",
   "TLS_AES_256_GCM_SHA384",
@@ -5134,7 +6173,7 @@ var RETRYABLE_EDGE_ERROR_CODES = /* @__PURE__ */ new Set([
 ]);
 function parseEdge(edge) {
   const address = edge.trim();
-  if (isIP(address) !== 6) {
+  if (isIP2(address) !== 6) {
     return void 0;
   }
   const first = address.startsWith("::") ? "0" : address.split(":")[0] ?? "";
@@ -5166,15 +6205,15 @@ function isRetryableEdgeError(error) {
   }
   return false;
 }
-function bareHostname(hostname) {
+function bareHostname2(hostname) {
   return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
 }
 function requestOnce(target, headers, body, edge, disableKeepAlive, signal, connectTimeoutMs) {
   return new Promise((resolve3, reject) => {
-    const servernameHost = bareHostname(target.hostname);
+    const servernameHost = bareHostname2(target.hostname);
     const edgeOptions = disableKeepAlive ? {
       agent: false,
-      ...isIP(servernameHost) === 0 ? { servername: servernameHost } : {},
+      ...isIP2(servernameHost) === 0 ? { servername: servernameHost } : {},
       ...edge !== void 0 ? { lookup: edgeLookup(edge) } : {}
     } : {};
     let connectTimer;
@@ -5239,7 +6278,142 @@ function requestOnce(target, headers, body, edge, disableKeepAlive, signal, conn
     req.end(body);
   });
 }
-function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS) {
+function abortError2() {
+  const error = new Error("This operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+function toNodeHttpsResponse(res) {
+  const responseHeaders2 = new Headers();
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        responseHeaders2.append(name, entry);
+      }
+    } else if (value !== void 0) {
+      responseHeaders2.append(name, value);
+    }
+  }
+  return {
+    status: res.statusCode ?? 0,
+    headers: responseHeaders2,
+    stream: res
+  };
+}
+function connectTargetTls(tunnel, servername, signal) {
+  return new Promise((resolve3, reject) => {
+    const secure = tls2.connect({
+      socket: tunnel,
+      ...isIP2(servername) === 0 ? { servername } : {},
+      ciphers: OPENCODE_TLS_CIPHERS
+    });
+    const onSecure = () => {
+      cleanup();
+      resolve3(secure);
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error("proxy tunnel closed during TLS handshake"));
+    };
+    const onAbort = () => {
+      cleanup();
+      secure.destroy();
+      reject(abortError2());
+    };
+    const cleanup = () => {
+      secure.off("secureConnect", onSecure);
+      secure.off("error", onError);
+      secure.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    secure.once("secureConnect", onSecure);
+    secure.once("error", onError);
+    secure.once("close", onClose);
+  });
+}
+function requestViaProxy(target, headers, body, proxy, signal, timeoutMs) {
+  return new Promise((resolve3, reject) => {
+    let settled = false;
+    let tunnel;
+    let secure;
+    let activeRequest;
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const fail = (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      const failure = error instanceof Error ? error : new Error(String(error));
+      activeRequest?.destroy(failure);
+      secure?.destroy();
+      tunnel?.destroy();
+      reject(failure);
+    };
+    const onAbort = () => {
+      fail(abortError2());
+    };
+    if (signal?.aborted === true) {
+      reject(abortError2());
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const host = bareHostname2(target.hostname);
+    const port = target.port === "" ? 443 : Number(target.port);
+    const outgoingHeaders = { ...headers };
+    if (outgoingHeaders.host === void 0) {
+      outgoingHeaders.host = target.host;
+    }
+    void (async () => {
+      try {
+        const opened = await openProxyTunnel(proxy, host, port, signal, timeoutMs);
+        tunnel = opened;
+        if (settled) {
+          opened.destroy();
+          return;
+        }
+        secure = await connectTargetTls(opened, host, signal);
+        if (settled) {
+          secure.destroy();
+          return;
+        }
+        const secureSocket = secure;
+        activeRequest = http.request(
+          {
+            hostname: target.hostname,
+            port,
+            path: `${target.pathname}${target.search}`,
+            method: "POST",
+            headers: outgoingHeaders,
+            agent: void 0,
+            createConnection: () => secureSocket,
+            ...signal !== void 0 ? { signal } : {}
+          },
+          (res) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            cleanup();
+            resolve3(toNodeHttpsResponse(res));
+          }
+        );
+        activeRequest.on("error", fail);
+        activeRequest.end(body);
+      } catch (error) {
+        fail(error);
+      }
+    })();
+  });
+}
+function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS, proxy) {
   const target = new URL(url);
   const outgoing = {};
   headers.forEach((value, name) => {
@@ -5247,6 +6421,16 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edg
   });
   if (!headers.has("content-length")) {
     outgoing["content-length"] = String(Buffer.byteLength(body));
+  }
+  if (proxy !== void 0 && !isDirectRoute(proxy)) {
+    return requestViaProxy(
+      target,
+      outgoing,
+      body,
+      proxy,
+      signal,
+      edgeConnectTimeoutMs
+    );
   }
   const edgeTarget = parseEdge(edge);
   if (edgeTarget === void 0) {
@@ -5286,6 +6470,39 @@ function sendHttpsWithOpenCodeCiphers(url, headers, body, signal, edge = "", edg
 }
 
 // src/proxy/attempt-helpers.ts
+function buildProxyUnavailableResponse(reason) {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      error: {
+        message: reason,
+        type: "proxy_unavailable"
+      }
+    })
+  );
+  return {
+    status: 503,
+    headers: new Headers({ "Content-Type": "application/json" }),
+    stream: {
+      async *[Symbol.asyncIterator]() {
+        yield bytes;
+      }
+    }
+  };
+}
+function unavailableProxyOutcome(pool) {
+  const reason = pool.unavailableReason();
+  if (reason === void 0) {
+    return void 0;
+  }
+  return {
+    response: buildProxyUnavailableResponse(reason),
+    error: void 0,
+    attempts: 0,
+    records: [],
+    alias: "",
+    shaped: false
+  };
+}
 var EMPTY_STREAM = {
   async *[Symbol.asyncIterator]() {
   }
@@ -5293,7 +6510,7 @@ var EMPTY_STREAM = {
 function bodyStreamOf(body) {
   return body === null ? EMPTY_STREAM : body;
 }
-async function sendRequest(baseURL, protocol, body, ids, key, timeoutSeconds, edge = "") {
+async function sendRequest(baseURL, protocol, body, ids, key, timeoutSeconds, edge = "", proxy) {
   const request = buildUpstreamRequest(baseURL, protocol, body, ids, key);
   const controller = new AbortController();
   const timer = setTimeout(
@@ -5303,13 +6520,19 @@ async function sendRequest(baseURL, protocol, body, ids, key, timeoutSeconds, ed
     timeoutSeconds * 1e3
   );
   try {
-    if (request.url.startsWith("https://") && globalThis.fetch === NATIVE_FETCH) {
+    const proxyActive = proxy !== void 0 && !isDirectRoute(proxy);
+    if (proxyActive && !request.url.startsWith("https://")) {
+      throw new Error("proxy egress requires an https upstream URL");
+    }
+    if (request.url.startsWith("https://") && (globalThis.fetch === NATIVE_FETCH || proxyActive)) {
       return await sendHttpsWithOpenCodeCiphers(
         request.url,
         request.headers,
         request.body,
         controller.signal,
-        edge
+        edge,
+        void 0,
+        proxy
       );
     }
     const init = buildEdgeFetchInit(
@@ -5433,7 +6656,7 @@ function buildCooldownResponse(retryAfterSec, failure) {
     }
   };
 }
-async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protocol, body, ids, requestID, model, edge) {
+async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protocol, body, ids, requestID, model, edge, proxy) {
   const shaped = shapeBody(body, protocol, baseURL);
   const started = Date.now();
   let response;
@@ -5446,7 +6669,8 @@ async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protoc
       ids,
       ANONYMOUS_CREDENTIAL,
       timeoutSeconds,
-      edge
+      edge,
+      proxy
     );
   } catch (caught) {
     error = caught instanceof Error ? caught : new Error(String(caught));
@@ -5461,7 +6685,7 @@ async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protoc
     keyID: "anonymous",
     channel: "anonymous",
     anonymous: true,
-    proxyNode: edge,
+    proxyNode: proxy?.label ?? edge,
     status,
     durationMs,
     error
@@ -5477,6 +6701,10 @@ async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protoc
 }
 async function runAnonymousLane(params) {
   const records = [];
+  const unavailable = unavailableProxyOutcome(params.proxies);
+  if (unavailable !== void 0) {
+    return unavailable;
+  }
   const rawCandidates = anonymousUpstreams(
     params.upstream
   ).map((baseURL) => ({
@@ -5544,6 +6772,7 @@ async function runAnonymousLane(params) {
         }
       };
     }
+    const route = params.proxies.next();
     const result = await attemptOpenCodeAnonymous(
       params.metrics,
       params.timeoutSeconds,
@@ -5553,7 +6782,8 @@ async function runAnonymousLane(params) {
       activeIDs,
       params.requestID,
       params.model,
-      lane.edge
+      lane.edge,
+      route
     );
     attempts += result.attempts;
     records.push(...result.records);
@@ -5579,6 +6809,7 @@ async function runAnonymousLane(params) {
         model: params.model,
         candidate: candidate.baseURL,
         edge: lane.edge,
+        proxy: route?.label ?? "",
         status,
         quota_wall: quotaHit,
         retry_after_ms: parseRateLimitDelayMs(
@@ -5627,7 +6858,7 @@ async function runAnonymousLane(params) {
 // src/proxy/attempt-runner.ts
 var sleep2 = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
 var AttemptRunner = class {
-  constructor(pools, upstream, maxAttempts, timeoutSeconds, logger, metrics, cooldownSeconds = 15) {
+  constructor(pools, upstream, maxAttempts, timeoutSeconds, logger, metrics, cooldownSeconds = 15, proxies = new ProxyPool([])) {
     this.pools = pools;
     this.upstream = upstream;
     this.maxAttempts = maxAttempts;
@@ -5635,6 +6866,7 @@ var AttemptRunner = class {
     this.logger = logger;
     this.metrics = metrics;
     this.cooldownSeconds = cooldownSeconds;
+    this.proxies = proxies;
   }
   pools;
   upstream;
@@ -5643,12 +6875,17 @@ var AttemptRunner = class {
   logger;
   metrics;
   cooldownSeconds;
+  proxies;
   guard = new UnlimitedGuard(DEFAULT_AAAA_POOL, "gateway");
   breaker = new CandidateCircuitBreaker();
   // runTier tries the keys of one tier until one of them succeeds.
   async runTier(tier, routeProtocol, body, ids, requestID, model) {
     const pool = this.pools[tier];
     const records = [];
+    const unavailable = unavailableProxyOutcome(this.proxies);
+    if (unavailable !== void 0) {
+      return unavailable;
+    }
     if (pool.isEmpty()) {
       return {
         response: void 0,
@@ -5694,6 +6931,7 @@ var AttemptRunner = class {
       let response;
       let error;
       const lane = this.guard.current();
+      const route = this.proxies.next();
       try {
         response = await sendRequest(
           baseURL,
@@ -5702,7 +6940,8 @@ var AttemptRunner = class {
           ids,
           node.key,
           this.timeoutSeconds,
-          lane.edge
+          lane.edge,
+          route
         );
       } catch (caught) {
         error = caught instanceof Error ? caught : new Error(String(caught));
@@ -5718,7 +6957,7 @@ var AttemptRunner = class {
         keyID,
         channel: "key",
         anonymous: false,
-        proxyNode: lane.edge,
+        proxyNode: route?.label ?? lane.edge,
         status,
         durationMs,
         error
@@ -5778,8 +7017,263 @@ var AttemptRunner = class {
       body,
       ids,
       requestID,
-      model
+      model,
+      proxies: this.proxies
     });
+  }
+};
+
+// src/proxy/free-proxy-tester.ts
+var DEFAULT_FREE_PROXY_PROBE_URL = "https://opencode.ai/";
+async function defaultProbe(target, signal) {
+  const response = await sendHttpsWithOpenCodeCiphers(
+    DEFAULT_FREE_PROXY_PROBE_URL,
+    new Headers({ accept: "*/*" }),
+    "",
+    signal,
+    "",
+    void 0,
+    target
+  );
+  const stream = response.stream;
+  stream.destroy?.();
+}
+function probeOnce(probe, target, timeoutMs) {
+  const controller = new AbortController();
+  return new Promise((resolve3, reject) => {
+    let settled = false;
+    const finish = (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (error === void 0) {
+        resolve3();
+      } else {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    const timer = setTimeout(() => {
+      controller.abort();
+      finish(new Error("proxy test timed out"));
+    }, timeoutMs);
+    Promise.resolve().then(() => probe(target, controller.signal)).then(
+      () => finish(),
+      (error) => finish(error)
+    );
+  });
+}
+async function testFreeProxyCandidates(candidates, options) {
+  const probe = options.probe ?? defaultProbe;
+  const timeoutMs = Math.max(1, Math.floor(options.timeoutMs));
+  const concurrency = Math.max(1, Math.floor(options.concurrency));
+  const maxActive = Math.max(1, Math.floor(options.maxActive));
+  const targets = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const candidate of candidates) {
+    let target;
+    try {
+      target = parseProxyUrl(candidate);
+    } catch {
+      continue;
+    }
+    if (target === void 0) {
+      continue;
+    }
+    const key = `${target.scheme}://${target.hostname}:${target.port}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    targets.push(target);
+  }
+  let cursor = 0;
+  const working = [];
+  let tested = 0;
+  let failed = 0;
+  const worker = async () => {
+    for (; ; ) {
+      if (working.length >= maxActive || cursor >= targets.length) {
+        return;
+      }
+      const target = targets[cursor];
+      cursor += 1;
+      tested += 1;
+      try {
+        await probeOnce(probe, target, timeoutMs);
+        if (working.length < maxActive) {
+          working.push(target);
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+  };
+  const workers = Math.min(concurrency, targets.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return { working: working.slice(0, maxActive), tested, failed };
+}
+
+// src/proxy/free-proxy-provider.ts
+var DEFAULT_SCHEDULER = {
+  setInterval(callback, ms) {
+    const timer = globalThis.setInterval(() => {
+      void callback();
+    }, ms);
+    timer.unref?.();
+    return timer;
+  },
+  clearInterval(handle) {
+    if (handle !== void 0) {
+      globalThis.clearInterval(handle);
+    }
+  }
+};
+var FreeProxyProvider = class {
+  #config;
+  #pool;
+  #logger;
+  #scheduler;
+  #fetchImpl;
+  #probe;
+  #timer;
+  #running = false;
+  #generation = 0;
+  constructor(options) {
+    this.#config = options.config;
+    this.#pool = options.pool;
+    this.#logger = options.logger;
+    this.#scheduler = options.scheduler ?? DEFAULT_SCHEDULER;
+    this.#fetchImpl = options.fetchImpl;
+    this.#probe = options.probe;
+  }
+  // start performs the initial refresh and schedules the following ones. A
+  // disabled provider clears any dynamic set and never schedules a timer.
+  async start() {
+    if (!this.#config.enabled) {
+      this.stop();
+      return;
+    }
+    if (this.#timer !== void 0) {
+      return;
+    }
+    const generation = ++this.#generation;
+    await this.refresh();
+    if (generation !== this.#generation || !this.#config.enabled) {
+      return;
+    }
+    if (this.#timer !== void 0) {
+      return;
+    }
+    this.#timer = this.#scheduler.setInterval(
+      () => this.refresh(),
+      Math.max(1, this.#config.refresh_seconds) * 1e3
+    );
+  }
+  // stop ends the refresh timer and removes every dynamic target. Static
+  // proxies stay in the pool. Cancelling the generation makes an in-flight
+  // refresh discard its result instead of installing routes after stop.
+  stop() {
+    this.#generation += 1;
+    if (this.#timer !== void 0) {
+      this.#scheduler.clearInterval(this.#timer);
+      this.#timer = void 0;
+    }
+    this.#pool.setDynamicTargets([]);
+  }
+  // refresh runs one fetch/filter/test cycle and swaps the working proxies into
+  // the pool. Concurrent refreshes are skipped.
+  async refresh() {
+    if (!this.#config.enabled || this.#running) {
+      return;
+    }
+    this.#running = true;
+    const generation = this.#generation;
+    try {
+      const config = this.#config;
+      const urls = buildFreeProxySourceUrls(config.sources, config.countries);
+      if (urls.length === 0) {
+        this.#logger.warn("free proxy refresh failed", "proxy", {
+          event: "free_proxies_refresh_failed",
+          error: "no allowed free proxy sources configured"
+        });
+        return;
+      }
+      const results = await Promise.allSettled(
+        urls.map(async (url) => {
+          const text = await fetchFreeProxySource(url, {
+            timeoutMs: config.test_timeout_ms,
+            ...this.#fetchImpl !== void 0 ? { fetchImpl: this.#fetchImpl } : {}
+          });
+          return extractFreeProxyUrls(text, {
+            protocols: config.protocols,
+            countries: config.countries,
+            maxCandidates: config.max_candidates
+          });
+        })
+      );
+      const errors = [];
+      const candidates = [];
+      const seen = /* @__PURE__ */ new Set();
+      const limit = Math.max(0, Math.floor(config.max_candidates));
+      for (const result of results) {
+        if (result.status === "rejected") {
+          errors.push(
+            result.reason instanceof Error ? result.reason.message : String(result.reason)
+          );
+          continue;
+        }
+        for (const candidate of result.value) {
+          if (candidates.length >= limit) {
+            break;
+          }
+          if (seen.has(candidate)) {
+            continue;
+          }
+          seen.add(candidate);
+          candidates.push(candidate);
+        }
+      }
+      if (errors.length === results.length) {
+        throw new Error(errors[0] ?? "all free proxy sources failed");
+      }
+      if (errors.length > 0) {
+        this.#logger.warn("some free proxy sources failed", "proxy", {
+          event: "free_proxies_source_failed",
+          failed_sources: errors.length,
+          source_count: urls.length,
+          error: errors[0]
+        });
+      }
+      const tested = await testFreeProxyCandidates(candidates, {
+        timeoutMs: config.test_timeout_ms,
+        concurrency: config.test_concurrency,
+        maxActive: config.max_active,
+        ...this.#probe !== void 0 ? { probe: this.#probe } : {}
+      });
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.#pool.setDynamicTargets(tested.working);
+      this.#logger.info("free proxies refreshed", "proxy", {
+        event: "free_proxies_refreshed",
+        sources: urls.length,
+        candidates: candidates.length,
+        tested: tested.tested,
+        failed: tested.failed,
+        working: tested.working.length
+      });
+    } catch (error) {
+      if (generation === this.#generation) {
+        this.#logger.warn("free proxy refresh failed", "proxy", {
+          event: "free_proxies_refresh_failed",
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
+    } finally {
+      this.#running = false;
+    }
   }
 };
 
@@ -8384,6 +9878,22 @@ function parsePayload(body) {
 }
 
 // src/server/gateway.ts
+function proxyPasswords(entries) {
+  const passwords = [];
+  for (const entry of entries) {
+    try {
+      const password = parseProxyUrl(entry)?.password;
+      if (password !== void 0 && password !== "") {
+        passwords.push(password);
+      }
+    } catch {
+    }
+  }
+  return passwords;
+}
+function proxyEntriesEqual(a, b) {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
 var Gateway = class {
   logger;
   logs;
@@ -8392,6 +9902,10 @@ var Gateway = class {
   runner;
   zenPool;
   goPool;
+  proxyEntries = [];
+  proxyPool;
+  freeProxyProvider;
+  backgroundStarted = false;
   config;
   constructor(config) {
     this.config = config;
@@ -8404,16 +9918,47 @@ var Gateway = class {
     });
     this.zenPool = new KeyPool(config.zen_keys);
     this.goPool = new KeyPool(config.go_keys);
+    this.proxyEntries = proxyEntriesFromConfig(
+      config.proxies,
+      config.proxyfile
+    );
+    this.proxyPool = this.buildProxyPool();
+    this.freeProxyProvider = this.buildFreeProxyProvider();
     this.runner = this.buildRunner();
     this.logger.setLevel(config.logging.level);
     this.logger.replaceSecrets(this.secrets());
   }
   // apply swaps the running configuration.
   apply(config) {
+    const proxyEntries = proxyEntriesFromConfig(config.proxies, config.proxyfile);
+    const egressChanged = !proxyEntriesEqual(proxyEntries, this.proxyEntries) || JSON.stringify(config.free_proxies) !== JSON.stringify(this.config.free_proxies);
+    let nextPool = this.proxyPool;
+    let nextProvider = this.freeProxyProvider;
+    if (egressChanged) {
+      nextPool = new ProxyPool(proxyEntries, {
+        requireProxy: config.free_proxies.enabled
+      });
+      nextProvider = config.free_proxies.enabled ? new FreeProxyProvider({
+        config: config.free_proxies,
+        pool: nextPool,
+        logger: this.logger
+      }) : void 0;
+    }
+    const nextZenPool = new KeyPool(config.zen_keys);
+    const nextGoPool = new KeyPool(config.go_keys);
+    if (egressChanged) {
+      this.freeProxyProvider?.stop();
+    }
     this.config = config;
-    this.zenPool = new KeyPool(config.zen_keys);
-    this.goPool = new KeyPool(config.go_keys);
+    this.zenPool = nextZenPool;
+    this.goPool = nextGoPool;
+    this.proxyEntries = proxyEntries;
+    this.proxyPool = nextPool;
+    this.freeProxyProvider = nextProvider;
     this.runner = this.buildRunner();
+    if (this.backgroundStarted && egressChanged && this.freeProxyProvider !== void 0) {
+      void this.freeProxyProvider.start();
+    }
     this.catalog.setOptions({
       prefer: config.prefer,
       protocols: config.models.protocols,
@@ -8427,6 +9972,38 @@ var Gateway = class {
   current() {
     return this.config;
   }
+  // buildProxyPool creates the route pool of the running configuration. Free
+  // proxies make egress require a proxy: the pool then fails closed until a
+  // working proxy exists instead of leaking the host's egress IP.
+  buildProxyPool() {
+    return new ProxyPool(this.proxyEntries, {
+      requireProxy: this.config.free_proxies.enabled
+    });
+  }
+  // buildFreeProxyProvider creates the dynamic free-proxy refresher when that
+  // feature is enabled.
+  buildFreeProxyProvider() {
+    if (!this.config.free_proxies.enabled) {
+      return void 0;
+    }
+    return new FreeProxyProvider({
+      config: this.config.free_proxies,
+      pool: this.proxyPool,
+      logger: this.logger
+    });
+  }
+  // startBackgroundTasks starts the dynamic free-proxy refresher. It is a
+  // no-op when free proxies are disabled.
+  async startBackgroundTasks() {
+    this.backgroundStarted = true;
+    await this.freeProxyProvider?.start();
+  }
+  // stopBackgroundTasks stops the free-proxy refresher and clears its dynamic
+  // routes.
+  stopBackgroundTasks() {
+    this.backgroundStarted = false;
+    this.freeProxyProvider?.stop();
+  }
   // buildRunner creates the attempt runner of the running configuration.
   buildRunner() {
     return new AttemptRunner(
@@ -8436,7 +10013,8 @@ var Gateway = class {
       this.config.retry.timeout_seconds,
       this.logger,
       this.metrics,
-      this.config.performance.failure_cooldown_seconds
+      this.config.performance.failure_cooldown_seconds,
+      this.proxyPool
     );
   }
   // secrets lists the values the logger masks out of its output.
@@ -8446,7 +10024,8 @@ var Gateway = class {
       ...config.server_keys,
       ...config.zen_keys,
       ...config.go_keys,
-      ...config.proxies
+      ...this.proxyEntries,
+      ...proxyPasswords(this.proxyEntries)
     ];
     if (config.webui.password !== void 0) {
       values.push(config.webui.password);
@@ -9166,10 +10745,11 @@ function createPlatformApp(env = process.env) {
     if (state === void 0) {
       const config = configFromEnv(env);
       const gateway = new Gateway(config);
+      void gateway.startBackgroundTasks();
       const dispatcher = new RequestDispatcher(() => gateway.serverKeys());
       registerRoutes(dispatcher, gateway);
       const relay = createRelayHandler(relayConfigFromEnv(env));
-      state = { dispatcher, relay };
+      state = { gateway, dispatcher, relay };
     }
     return state;
   };
@@ -9200,6 +10780,7 @@ function createPlatformApp(env = process.env) {
   return {
     handler: handler2,
     close() {
+      state?.gateway.stopBackgroundTasks();
       state?.relay.close();
       state = void 0;
     }

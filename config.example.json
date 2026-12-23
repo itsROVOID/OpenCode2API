@@ -6,6 +6,20 @@
   "anonymous": false,
   "proxies": ["direct"],
   "proxyfile": "",
+  "free_proxies": {
+    "enabled": false,
+    "sources": [
+      "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json",
+      "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json"
+    ],
+    "countries": [],
+    "protocols": ["http", "https", "socks5"],
+    "refresh_seconds": 600,
+    "test_timeout_ms": 4000,
+    "test_concurrency": 20,
+    "max_candidates": 300,
+    "max_active": 40
+  },
   "upstream": {
     "zen": "https://opencode.ai/zen",
     "go": "https://opencode.ai/zen/go",

@@ -4753,7 +4753,9 @@ function renderNav() {
     }
     group.items.push(page);
   }
-  el("nav").innerHTML = groups.map((group) => (
+  const nav = el("nav");
+  if (!nav) return;
+  nav.innerHTML = groups.map((group) => (
     '<div class="nav-group"><h3>' + group.name + '</h3>' +
     group.items.map((page) => (
       page.external
@@ -13624,8 +13626,79 @@ function handleAdminApiKeys(env, corsHeaders) {
   );
 }
 
+// src/proxy/free-proxy-sources.ts
+var FREE_PROXY_ALL_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json";
+var FREE_PROXY_COUNTRY_SOURCE = "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/countries/{cc}/data.json";
+var DEFAULT_FREE_PROXY_SOURCES = [
+  FREE_PROXY_COUNTRY_SOURCE,
+  FREE_PROXY_ALL_SOURCE
+];
+var DEFAULT_FREE_PROXY_SOURCE_MAX_BYTES = 2 * 1024 * 1024;
+
 // src/config/defaults.ts
 var V1_BASE = "https://opencode.ai/zen";
+var DEFAULT_CONFIG = {
+  listen: "127.0.0.1:8080",
+  server_keys: [],
+  server_key_metadata: {},
+  zen_keys: [],
+  go_keys: [],
+  anonymous: false,
+  proxies: [],
+  proxyfile: "",
+  free_proxies: {
+    enabled: false,
+    sources: [...DEFAULT_FREE_PROXY_SOURCES],
+    countries: [],
+    protocols: ["http", "https", "socks5"],
+    refresh_seconds: 600,
+    test_timeout_ms: 4e3,
+    test_concurrency: 20,
+    max_candidates: 300,
+    max_active: 40
+  },
+  upstream: {
+    zen: V1_BASE,
+    go: "https://opencode.ai/zen/go",
+    anonymous: "https://opencode.ai/inference"
+  },
+  retry: {
+    max_attempts: 3,
+    timeout_seconds: 300
+  },
+  models: {
+    refresh_seconds: 300,
+    protocols: {},
+    free_only: false
+  },
+  performance: {
+    max_idle_conns: 2048,
+    max_idle_conns_per_host: 256,
+    max_conns_per_host: 0,
+    idle_conn_timeout_seconds: 120,
+    connect_timeout_seconds: 5,
+    failure_cooldown_seconds: 15,
+    attempt_timeout_seconds: 0,
+    first_event_timeout_seconds: 0
+  },
+  logging: {
+    level: "info",
+    ring_size: 2e3,
+    dump_request_bodies: false
+  },
+  webui: {
+    enabled: true,
+    listen: "0.0.0.0:8081",
+    path: "/",
+    username: "admin",
+    session_ttl_minutes: 480
+  },
+  prefer: "go",
+  reasoning: {
+    effort: "",
+    effort_by_model: {}
+  }
+};
 
 // src/protocol/paths.ts
 function protocolPath(protocol) {

@@ -51,11 +51,17 @@ export class CatalogRefresher {
     if (this.running) {
       return;
     }
+    const config = this.gateway.current();
+    // Free proxies make egress fail-closed: never fetch the catalog or send
+    // upstream keys from the host address while that mode is enabled.
+    if (config.free_proxies.enabled) {
+      return;
+    }
     this.running = true;
     try {
       const [zen, go] = await Promise.all([
-        this.fetchTierModels(this.config.upstream.zen, this.config.zen_keys[0] ?? ANONYMOUS_KEY),
-        this.fetchTierModels(this.config.upstream.go, this.config.go_keys[0] ?? ANONYMOUS_KEY),
+        this.fetchTierModels(config.upstream.zen, config.zen_keys[0] ?? ANONYMOUS_KEY),
+        this.fetchTierModels(config.upstream.go, config.go_keys[0] ?? ANONYMOUS_KEY),
       ]);
       if (zen.ids.length > 0) {
         this.gateway.catalog.applyTier("zen", zen.ids);
@@ -70,7 +76,7 @@ export class CatalogRefresher {
         }
       }
       if (zen.ids.length > 0 || go.ids.length > 0) {
-        this.gateway.catalog.markLive(this.config.models.refresh_seconds);
+        this.gateway.catalog.markLive(config.models.refresh_seconds);
       }
       await this.refreshCapabilities();
     } catch (error) {

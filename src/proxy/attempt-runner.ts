@@ -24,9 +24,11 @@ import {
   parseRetryAfterHeader,
   sendRequest,
   shapeBody,
+  unavailableProxyOutcome,
   type AttemptOutcome,
 } from "./attempt-helpers.js";
 import { buildCooldownResponse, runAnonymousLane } from "./anonymous-lane.js";
+import { ProxyPool } from "./proxy-pool.js";
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -45,6 +47,7 @@ export class AttemptRunner {
     private readonly logger: Logger,
     private readonly metrics: Metrics,
     private readonly cooldownSeconds: number = 15,
+    private readonly proxies: ProxyPool = new ProxyPool([]),
   ) {}
 
   // runTier tries the keys of one tier until one of them succeeds.
@@ -58,6 +61,10 @@ export class AttemptRunner {
   ): Promise<AttemptOutcome> {
     const pool = this.pools[tier];
     const records: UpstreamAttemptRecord[] = [];
+    const unavailable = unavailableProxyOutcome(this.proxies);
+    if (unavailable !== undefined) {
+      return unavailable;
+    }
     if (pool.isEmpty()) {
       return {
         response: undefined,
@@ -105,6 +112,7 @@ export class AttemptRunner {
       let response: UpstreamResponse | undefined;
       let error: Error | undefined;
       const lane = this.guard.current();
+      const route = this.proxies.next();
       try {
         response = await sendRequest(
           baseURL,
@@ -114,6 +122,7 @@ export class AttemptRunner {
           node.key,
           this.timeoutSeconds,
           lane.edge,
+          route,
         );
       } catch (caught) {
         error = caught instanceof Error ? caught : new Error(String(caught));
@@ -129,7 +138,7 @@ export class AttemptRunner {
         keyID,
         channel: "key",
         anonymous: false,
-        proxyNode: lane.edge,
+        proxyNode: route?.label ?? lane.edge,
         status,
         durationMs,
         error,
@@ -199,6 +208,7 @@ export class AttemptRunner {
       ids,
       requestID,
       model,
+      proxies: this.proxies,
     });
   }
 }

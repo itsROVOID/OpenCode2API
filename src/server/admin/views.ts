@@ -31,6 +31,7 @@ export function configView(config: Config): Record<string, unknown> {
     anonymous: config.anonymous,
     proxies: config.proxies.map(secretView),
     proxyfile: config.proxyfile,
+    free_proxies: config.free_proxies,
     upstream: config.upstream,
     retry: config.retry,
     models: config.models,

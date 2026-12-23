@@ -12,6 +12,11 @@ import { buildEdgeFetchInit } from "../unlimited/lane.js";
 import { parseRateLimitDelayMs } from "../unlimited/index.js";
 import { sendHttpsWithOpenCodeCiphers } from "./node-https.js";
 import {
+  isDirectRoute,
+  type ProxyPool,
+  type ProxyRoute,
+} from "./proxy-pool.js";
+import {
   type UpstreamResponse,
 } from "./upstream-client.js";
 
@@ -29,6 +34,48 @@ export interface AttemptOutcome {
   // upstreamProtocol records the actual wire protocol the winning lane spoke,
   // which can differ from route.protocol when a candidate is reshaped.
   upstreamProtocol?: Protocol | undefined;
+}
+
+// buildProxyUnavailableResponse is the fail-closed response when egress through
+// a proxy is required but no working route exists. It never falls back to the
+// host's own egress address.
+export function buildProxyUnavailableResponse(reason: string): UpstreamResponse {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      error: {
+        message: reason,
+        type: "proxy_unavailable",
+      },
+    }),
+  );
+  return {
+    status: 503,
+    headers: new Headers({ "Content-Type": "application/json" }),
+    stream: {
+      async *[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+        yield bytes;
+      },
+    },
+  };
+}
+
+// unavailableProxyOutcome returns a fail-closed outcome when the proxy pool is
+// required to carry egress but holds no route.
+export function unavailableProxyOutcome(
+  pool: ProxyPool,
+): AttemptOutcome | undefined {
+  const reason = pool.unavailableReason();
+  if (reason === undefined) {
+    return undefined;
+  }
+  return {
+    response: buildProxyUnavailableResponse(reason),
+    error: undefined,
+    attempts: 0,
+    records: [],
+    alias: "",
+    shaped: false,
+  };
 }
 
 // AttemptPools are the key pools of the two tiers.
@@ -89,6 +136,7 @@ export async function sendRequest(
   key: string,
   timeoutSeconds: number,
   edge = "",
+  proxy?: ProxyRoute,
 ): Promise<UpstreamResponse> {
   const request = buildUpstreamRequest(baseURL, protocol, body, ids, key);
   const controller = new AbortController();
@@ -102,14 +150,24 @@ export async function sendRequest(
     // The OpenCode free-tier gate fingerprints the TLS cipher list. Node's
     // global fetch cannot set per-request ciphers, so use node:https with the
     // official CLI list. A patched global fetch (tests, custom transports) is
-    // still honoured as-is.
-    if (request.url.startsWith("https://") && globalThis.fetch === NATIVE_FETCH) {
+    // still honoured as-is for direct calls, but a configured proxy route is
+    // fail-closed and must never silently fall back to the host's egress IP.
+    const proxyActive = proxy !== undefined && !isDirectRoute(proxy);
+    if (proxyActive && !request.url.startsWith("https://")) {
+      throw new Error("proxy egress requires an https upstream URL");
+    }
+    if (
+      request.url.startsWith("https://") &&
+      (globalThis.fetch === NATIVE_FETCH || proxyActive)
+    ) {
       return await sendHttpsWithOpenCodeCiphers(
         request.url,
         request.headers,
         request.body,
         controller.signal,
         edge,
+        undefined,
+        proxy,
       );
     }
     const init = buildEdgeFetchInit(

@@ -7,6 +7,8 @@ import { hashPassword, type WebUIServer } from "./server.js";
 import { authVersionOf, DEFAULT_SESSION_TTL_MINUTES } from "./session.js";
 import { writeAdminError, writeAdminJSON, type AdminResponse } from "./responses.js";
 import { configView } from "./views.js";
+import { normalizeEgressConfig } from "../../config/normalize.js";
+import { ConfigError } from "../../config/strict-json.js";
 
 // handleUpdateConfig applies a configuration change. The running
 // configuration is validated before it is swapped, so a rejected change leaves
@@ -32,6 +34,7 @@ export async function handleUpdateConfig(
     ...current,
     listen: stringOr(body["listen"], current.listen),
     anonymous: booleanOr(body["anonymous"], current.anonymous),
+    proxies: stringArrayOr(body["proxies"], current.proxies),
     proxyfile: stringOr(body["proxyfile"], current.proxyfile),
     upstream: {
       zen: stringOr(stringAt(upstream, "zen"), current.upstream.zen),
@@ -86,9 +89,54 @@ export async function handleUpdateConfig(
       ),
     };
   }
-  server.gateway.apply(updated);
+  const freeProxies = body["free_proxies"];
+  if (isPlainObject(freeProxies)) {
+    const currentFree = current.free_proxies;
+    updated.free_proxies = {
+      enabled: booleanOr(freeProxies["enabled"], currentFree.enabled),
+      sources: stringArrayOr(freeProxies["sources"], currentFree.sources),
+      countries: codeListOr(
+        freeProxies["countries"],
+        currentFree.countries,
+        "upper",
+      ),
+      protocols: codeListOr(
+        freeProxies["protocols"],
+        currentFree.protocols,
+        "lower",
+      ),
+      refresh_seconds: numberOr(
+        freeProxies["refresh_seconds"],
+        currentFree.refresh_seconds,
+      ),
+      test_timeout_ms: numberOr(
+        freeProxies["test_timeout_ms"],
+        currentFree.test_timeout_ms,
+      ),
+      test_concurrency: numberOr(
+        freeProxies["test_concurrency"],
+        currentFree.test_concurrency,
+      ),
+      max_candidates: numberOr(
+        freeProxies["max_candidates"],
+        currentFree.max_candidates,
+      ),
+      max_active: numberOr(freeProxies["max_active"], currentFree.max_active),
+    };
+  }
+  let applied: Config;
+  try {
+    applied = normalizeEgressConfig(updated);
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      writeAdminError(response, 400, "invalid_config", error.message);
+      return;
+    }
+    throw error;
+  }
+  server.gateway.apply(applied);
   if (server.configStore) {
-    server.configStore.replace(updated);
+    server.configStore.replace(applied);
     await server.configStore.save();
   }
   writeAdminJSON(
@@ -96,7 +144,7 @@ export async function handleUpdateConfig(
     200,
     {
       result: { applied: true, restart_required: false, restart_fields: [] },
-      config: configView(updated),
+      config: configView(applied),
     },
   );
 }
@@ -355,6 +403,27 @@ const ADMIN_BODY_LIMIT = 2 * 1024 * 1024;
 // stringOr reads a string value, falling back to a default.
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
+}
+
+// stringArrayOr reads a string array, falling back to a default.
+function stringArrayOr(value: unknown, fallback: readonly string[]): string[] {
+  if (!Array.isArray(value)) {
+    return [...fallback];
+  }
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+// codeListOr reads a normalized string list, falling back to a default.
+function codeListOr(
+  value: unknown,
+  fallback: readonly string[],
+  mode: "upper" | "lower",
+): string[] {
+  const list = stringArrayOr(value, fallback)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "")
+    .map((entry) => (mode === "upper" ? entry.toUpperCase() : entry.toLowerCase()));
+  return [...new Set(list)];
 }
 
 // numberOr reads a number value, falling back to a default.

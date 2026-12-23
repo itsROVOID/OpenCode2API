@@ -3,11 +3,39 @@ import type { Config, Tier } from "../types/config.js";
 import { KeyPool } from "../auth/key-pool.js";
 import { ModelCatalog } from "../proxy/model-catalog.js";
 import { AttemptRunner } from "../proxy/attempt-runner.js";
+import {
+  ProxyPool,
+  parseProxyUrl,
+  proxyEntriesFromConfig,
+} from "../proxy/proxy-pool.js";
+import { FreeProxyProvider } from "../proxy/free-proxy-provider.js";
 import { Logger } from "../telemetry/logger.js";
 import { LogBroker } from "../telemetry/log-broker.js";
 import { Metrics } from "../telemetry/metrics.js";
 import { fingerprintSecret } from "../config/secrets.js";
 import { handleCompletion } from "./completion-handler.js";
+
+// proxyPasswords extracts decoded proxy passwords so the logger masks them even
+// if a transport error ever prints a credential separately from its URL.
+function proxyPasswords(entries: readonly string[]): string[] {
+  const passwords: string[] = [];
+  for (const entry of entries) {
+    try {
+      const password = parseProxyUrl(entry)?.password;
+      if (password !== undefined && password !== "") {
+        passwords.push(password);
+      }
+    } catch {
+      // Invalid entries fail when the pool is built; nothing to mask here.
+    }
+  }
+  return passwords;
+}
+
+// proxyEntriesEqual reports whether two proxy lists are identical.
+function proxyEntriesEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
 
 // Gateway serves the public API. It owns the key pools, the model catalog and
 // the telemetry, and routes every client request to the upstream lane that
@@ -21,6 +49,10 @@ export class Gateway {
 
   private zenPool: KeyPool;
   private goPool: KeyPool;
+  private proxyEntries: string[] = [];
+  private proxyPool: ProxyPool;
+  private freeProxyProvider: FreeProxyProvider | undefined;
+  private backgroundStarted = false;
   private config: Config;
   constructor(config: Config) {
     this.config = config;
@@ -33,6 +65,12 @@ export class Gateway {
     });
     this.zenPool = new KeyPool(config.zen_keys);
     this.goPool = new KeyPool(config.go_keys);
+    this.proxyEntries = proxyEntriesFromConfig(
+      config.proxies,
+      config.proxyfile,
+    );
+    this.proxyPool = this.buildProxyPool();
+    this.freeProxyProvider = this.buildFreeProxyProvider();
     this.runner = this.buildRunner();
     this.logger.setLevel(config.logging.level);
     this.logger.replaceSecrets(this.secrets());
@@ -40,10 +78,47 @@ export class Gateway {
 
   // apply swaps the running configuration.
   apply(config: Config): void {
+    // Load the proxy file and build any replacement route pool before mutating
+    // live state so a bad entry or unreadable file leaves the previous
+    // configuration serving requests unchanged.
+    const proxyEntries = proxyEntriesFromConfig(config.proxies, config.proxyfile);
+    const egressChanged =
+      !proxyEntriesEqual(proxyEntries, this.proxyEntries) ||
+      JSON.stringify(config.free_proxies) !==
+        JSON.stringify(this.config.free_proxies);
+    let nextPool = this.proxyPool;
+    let nextProvider = this.freeProxyProvider;
+    if (egressChanged) {
+      nextPool = new ProxyPool(proxyEntries, {
+        requireProxy: config.free_proxies.enabled,
+      });
+      nextProvider = config.free_proxies.enabled
+        ? new FreeProxyProvider({
+            config: config.free_proxies,
+            pool: nextPool,
+            logger: this.logger,
+          })
+        : undefined;
+    }
+    const nextZenPool = new KeyPool(config.zen_keys);
+    const nextGoPool = new KeyPool(config.go_keys);
+    if (egressChanged) {
+      this.freeProxyProvider?.stop();
+    }
     this.config = config;
-    this.zenPool = new KeyPool(config.zen_keys);
-    this.goPool = new KeyPool(config.go_keys);
+    this.zenPool = nextZenPool;
+    this.goPool = nextGoPool;
+    this.proxyEntries = proxyEntries;
+    this.proxyPool = nextPool;
+    this.freeProxyProvider = nextProvider;
     this.runner = this.buildRunner();
+    if (
+      this.backgroundStarted &&
+      egressChanged &&
+      this.freeProxyProvider !== undefined
+    ) {
+      void this.freeProxyProvider.start();
+    }
     this.catalog.setOptions({
       prefer: config.prefer,
       protocols: config.models.protocols,
@@ -59,6 +134,42 @@ export class Gateway {
     return this.config;
   }
 
+  // buildProxyPool creates the route pool of the running configuration. Free
+  // proxies make egress require a proxy: the pool then fails closed until a
+  // working proxy exists instead of leaking the host's egress IP.
+  private buildProxyPool(): ProxyPool {
+    return new ProxyPool(this.proxyEntries, {
+      requireProxy: this.config.free_proxies.enabled,
+    });
+  }
+
+  // buildFreeProxyProvider creates the dynamic free-proxy refresher when that
+  // feature is enabled.
+  private buildFreeProxyProvider(): FreeProxyProvider | undefined {
+    if (!this.config.free_proxies.enabled) {
+      return undefined;
+    }
+    return new FreeProxyProvider({
+      config: this.config.free_proxies,
+      pool: this.proxyPool,
+      logger: this.logger,
+    });
+  }
+
+  // startBackgroundTasks starts the dynamic free-proxy refresher. It is a
+  // no-op when free proxies are disabled.
+  async startBackgroundTasks(): Promise<void> {
+    this.backgroundStarted = true;
+    await this.freeProxyProvider?.start();
+  }
+
+  // stopBackgroundTasks stops the free-proxy refresher and clears its dynamic
+  // routes.
+  stopBackgroundTasks(): void {
+    this.backgroundStarted = false;
+    this.freeProxyProvider?.stop();
+  }
+
   // buildRunner creates the attempt runner of the running configuration.
   private buildRunner(): AttemptRunner {
     return new AttemptRunner(
@@ -69,6 +180,7 @@ export class Gateway {
       this.logger,
       this.metrics,
       this.config.performance.failure_cooldown_seconds,
+      this.proxyPool,
     );
   }
 
@@ -79,7 +191,8 @@ export class Gateway {
       ...config.server_keys,
       ...config.zen_keys,
       ...config.go_keys,
-      ...config.proxies,
+      ...this.proxyEntries,
+      ...proxyPasswords(this.proxyEntries),
     ];
     if (config.webui.password !== undefined) {
       values.push(config.webui.password);

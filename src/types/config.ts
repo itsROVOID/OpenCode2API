@@ -64,6 +64,18 @@ export interface ReasoningConfig {
   effort_by_model: Record<string, ReasoningEffort>;
 }
 
+export interface FreeProxiesConfig {
+  enabled: boolean;
+  sources: string[];
+  countries: string[];
+  protocols: string[];
+  refresh_seconds: number;
+  test_timeout_ms: number;
+  test_concurrency: number;
+  max_candidates: number;
+  max_active: number;
+}
+
 export interface ServerKeyMetadata {
   name: string;
   disabled?: boolean;
@@ -79,6 +91,7 @@ export interface Config {
   anonymous: boolean;
   proxies: string[];
   proxyfile: string;
+  free_proxies: FreeProxiesConfig;
   upstream: UpstreamConfig;
   retry: RetryConfig;
   models: ModelsConfig;

@@ -22,6 +22,20 @@ export const CONFIG_SCHEMA: FieldType = {
     anonymous: { kind: "boolean" },
     proxies: { kind: "string[]" },
     proxyfile: { kind: "string" },
+    free_proxies: {
+      kind: "object",
+      fields: {
+        enabled: { kind: "boolean" },
+        sources: { kind: "string[]" },
+        countries: { kind: "string[]" },
+        protocols: { kind: "string[]" },
+        refresh_seconds: { kind: "number", integer: true },
+        test_timeout_ms: { kind: "number", integer: true },
+        test_concurrency: { kind: "number", integer: true },
+        max_candidates: { kind: "number", integer: true },
+        max_active: { kind: "number", integer: true },
+      },
+    },
     upstream: {
       kind: "object",
       fields: {

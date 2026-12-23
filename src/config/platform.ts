@@ -1,7 +1,7 @@
 import type { Config, LogLevel, ReasoningEffort, Tier } from "../types/config.js";
 import { cloneConfig, DEFAULT_CONFIG } from "./defaults.js";
 import { getEnvClientKeys, getEnvGoKeys, getEnvZenKeys } from "./env-keys.js";
-import { normalizeConfig } from "./normalize.js";
+import { normalizeConfig, normalizeEgressConfig } from "./normalize.js";
 
 function boolEnv(raw: string | undefined, fallback: boolean): boolean {
   if (raw === undefined || raw.trim() === "") {
@@ -27,6 +27,49 @@ function assignKeyList(target: string[], incoming: string[]): void {
   }
 }
 
+function splitListEnv(raw: string | undefined): string[] | undefined {
+  if (raw === undefined || raw.trim() === "") {
+    return undefined;
+  }
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+}
+
+// applyFreeProxyEnv overlays the free proxy switches shared by configFromEnv
+// and applyPlatformEnv.
+function applyFreeProxyEnv(
+  config: Config,
+  env: Record<string, string | undefined>,
+): void {
+  const fp = config.free_proxies;
+  const enabled = env["FREE_PROXIES"];
+  if (enabled !== undefined && enabled.trim() !== "") {
+    fp.enabled = boolEnv(enabled, fp.enabled);
+  }
+  const countries = splitListEnv(env["FREE_PROXY_COUNTRIES"]);
+  if (countries !== undefined) {
+    fp.countries = countries.map((country) => country.toUpperCase());
+  }
+  const protocols = splitListEnv(env["FREE_PROXY_PROTOCOLS"]);
+  if (protocols !== undefined) {
+    fp.protocols = protocols.map((protocol) => protocol.toLowerCase());
+  }
+  const sources = splitListEnv(env["FREE_PROXY_SOURCES"]);
+  if (sources !== undefined) {
+    fp.sources = sources;
+  }
+  fp.refresh_seconds = intEnv(
+    env["FREE_PROXY_REFRESH_SECONDS"],
+    fp.refresh_seconds,
+  );
+  fp.test_timeout_ms = intEnv(
+    env["FREE_PROXY_TIMEOUT_MS"],
+    fp.test_timeout_ms,
+  );
+}
+
 // configFromEnv builds a complete Config from environment variables with the
 // same defaults as config.example.json. It lets Vercel, Render, Docker and a
 // Linux service run without a config.json file.
@@ -49,6 +92,17 @@ export function configFromEnv(
     env["ANONYMOUS"] ?? env["OPENCODE_ANONYMOUS"],
     config.anonymous,
   );
+  const proxiesEnv = env["PROXIES"]?.trim();
+  if (proxiesEnv !== undefined && proxiesEnv !== "") {
+    config.proxies = proxiesEnv
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+  }
+  const proxyFileEnv = env["PROXYFILE"]?.trim();
+  if (proxyFileEnv !== undefined && proxyFileEnv !== "") {
+    config.proxyfile = proxyFileEnv;
+  }
   if (env["UPSTREAM_ZEN"]?.trim()) {
     config.upstream.zen = env["UPSTREAM_ZEN"].trim();
   }
@@ -58,6 +112,7 @@ export function configFromEnv(
   if (env["UPSTREAM_ANONYMOUS"]?.trim()) {
     config.upstream.anonymous = env["UPSTREAM_ANONYMOUS"].trim();
   }
+  applyFreeProxyEnv(config, env);
   const prefer = env["PREFER"]?.trim().toLowerCase();
   if (prefer === "zen" || prefer === "go") {
     config.prefer = prefer as Tier;
@@ -184,6 +239,18 @@ export function applyPlatformEnv(
   if (env["ADMIN_USERNAME"]?.trim()) {
     result.webui = { ...result.webui, username: env["ADMIN_USERNAME"].trim() };
   }
+  const proxyFileEnv = env["PROXYFILE"]?.trim();
+  if (proxyFileEnv !== undefined && proxyFileEnv !== "") {
+    result.proxyfile = proxyFileEnv;
+  }
+  const proxiesEnv = env["PROXIES"]?.trim();
+  if (proxiesEnv !== undefined && proxiesEnv !== "") {
+    result.proxies = proxiesEnv
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+  }
+  applyFreeProxyEnv(result, env);
   const webuiPassword = env["ADMIN_PASSWORD"] ?? env["WEBUI_PASSWORD"];
   if (webuiPassword !== undefined && webuiPassword !== "") {
     const { password_hash: _previousHash, ...webui } = result.webui;
@@ -192,5 +259,5 @@ export function applyPlatformEnv(
       password: webuiPassword,
     };
   }
-  return result;
+  return normalizeEgressConfig(result);
 }

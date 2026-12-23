@@ -120,6 +120,7 @@ export async function runStartCommand(
   );
 
   await refresher.start();
+  void gateway.startBackgroundTasks();
 
   let webuiServer: Awaited<ReturnType<typeof startWebUIServer>> | undefined;
   if (applied.webui.enabled && sharedWebui === undefined) {
@@ -135,6 +136,7 @@ export async function runStartCommand(
     console.log("[OpenCode2API] Shutting down...");
     stateManager.stop();
     void stateManager.saveNow().finally(() => {
+      gateway.stopBackgroundTasks();
       refresher.stop();
       relayHandler?.close();
       server.close();

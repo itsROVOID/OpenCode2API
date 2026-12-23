@@ -826,6 +826,8 @@ curl -X POST http://127.0.0.1:8080/v1/unlimited/hop \
 
 Environment variables are supported by the local daemon, Docker, Vercel, Render, and VPS services; the local daemon and deployment launchers also load `.env` from the working directory. Cloud and VPS deployments can run from environment variables alone without `config.json`.
 
+Proxy egress variables (`PROXIES`, `PROXYFILE`, `FREE_PROXIES`, and `FREE_PROXY_*`) are implemented by the Node proxy daemon and Node serverless app. They do not apply to the Cloudflare Worker bundle or the standalone TLS relay, which keep using their own egress; use `UPSTREAM_RELAY` on the Worker to forward free-lane traffic to a Node relay.
+
 | Variable | Target | Default | Description |
 |---|---|---|---|
 | `OPENCODE2API_CONFIG` | Local | `./config.json` | Path to local JSON configuration file |
@@ -847,6 +849,14 @@ Environment variables are supported by the local daemon, Docker, Vercel, Render,
 | `UPSTREAM_ANONYMOUS` | Both | `https://opencode.ai/inference` | Anonymous free upstream base URL |
 | `PORT` / `HOST` / `LISTEN` | Proxy, Relay | `127.0.0.1:8080` (Relay `8090`) | PaaS listen overrides (`PORT` binds `0.0.0.0` by default) |
 | `ANONYMOUS` | Proxy, Both | `false` | Enable the anonymous free lane |
+| `PROXIES` | Proxy | *(None)* | Comma-separated proxy URLs (`http`, `https`, `socks5`, `socks5h`) for API egress (the standalone relay ignores it). Use `direct` to allow egress through the host IP. |
+| `PROXYFILE` | Proxy | *(None)* | Path to a newline-delimited proxy list file for API egress |
+| `FREE_PROXIES` | Proxy | `false` | Enable automatic fetching and testing of free proxies from the allowlisted `proxyscrape/free-proxy-list` JSON sources. While enabled, API egress requires a proxy and fails closed when none work. |
+| `FREE_PROXY_COUNTRIES` | Proxy | *(All)* | Comma-separated two-letter country codes (for example `US,DE`); selects per-country `{cc}` source lists |
+| `FREE_PROXY_PROTOCOLS` | Proxy | `http,https,socks5` | Comma-separated protocols to keep (`http`, `https`, `socks5`, `socks5h`) |
+| `FREE_PROXY_REFRESH_SECONDS` | Proxy | `600` | How often the working free-proxy set is refreshed (10–86400) |
+| `FREE_PROXY_TIMEOUT_MS` | Proxy | `4000` | Per-source fetch and per-proxy probe timeout in milliseconds |
+| `FREE_PROXY_SOURCES` | Proxy | proxyscrape jsDelivr lists | Comma-separated allowlisted HTTPS JSON source URLs |
 | `ENABLE_RELAY` | Proxy, Both | `false` | Mount the TLS relay at `/relay/*` on the start command port |
 | `RELAY_AUTH_TOKEN` / `RELAY_TOKEN` | Relay, Both | *(None)* | Shared token required as `x-relay-token` |
 | `RELAY_HOST` / `RELAY_PORT` | Relay | `127.0.0.1:8090` (or `PORT`) | Standalone relay listen address |

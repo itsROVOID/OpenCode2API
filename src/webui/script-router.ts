@@ -155,7 +155,9 @@ function renderNav() {
     }
     group.items.push(page);
   }
-  el("nav").innerHTML = groups.map((group) => (
+  const nav = el("nav");
+  if (!nav) return;
+  nav.innerHTML = groups.map((group) => (
     '<div class="nav-group"><h3>' + group.name + '</h3>' +
     group.items.map((page) => (
       page.external

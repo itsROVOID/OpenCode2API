@@ -1,6 +1,15 @@
 import { dirname, resolve } from "node:path";
+import { parseProxyUrl } from "../proxy/proxy-pool.js";
+import {
+  FREE_PROXY_PROTOCOLS,
+  MAX_FREE_PROXY_COUNTRIES,
+  MAX_FREE_PROXY_SOURCES,
+  isAllowedFreeProxySource,
+} from "../proxy/free-proxy-sources.js";
+import { DEFAULT_CONFIG } from "./defaults.js";
 import type {
   Config,
+  FreeProxiesConfig,
   ReasoningEffort,
 } from "../types/config.js";
 import { DEFAULT_SESSION_TTL_MINUTES } from "../server/admin/session.js";
@@ -42,16 +51,150 @@ function validateUrl(name: string, raw: string): void {
 }
 
 function validateProxyScheme(raw: string): void {
-  let parsed: URL;
   try {
-    parsed = new URL(raw);
-  } catch {
-    throw new ConfigError(`invalid proxy URL "${raw}"`);
+    parseProxyUrl(raw);
+  } catch (error) {
+    throw new ConfigError(
+      error instanceof Error ? error.message : "invalid proxy URL",
+    );
   }
-  const scheme = parsed.protocol.replace(":", "").toLowerCase();
-  if (!["http", "https", "socks5", "socks5h"].includes(scheme)) {
-    throw new ConfigError(`unsupported proxy scheme "${scheme}"`);
+}
+
+function normalizeFreeProxies(
+  incoming: Partial<FreeProxiesConfig> | undefined,
+): FreeProxiesConfig {
+  const defaults = DEFAULT_CONFIG.free_proxies;
+  const raw = incoming ?? defaults;
+
+  const sources = trimList(raw.sources ?? defaults.sources);
+  if (sources.length > MAX_FREE_PROXY_SOURCES) {
+    throw new ConfigError(
+      `free_proxies.sources must contain at most ${MAX_FREE_PROXY_SOURCES} URLs`,
+    );
   }
+  for (const source of sources) {
+    if (!isAllowedFreeProxySource(source)) {
+      throw new ConfigError(
+        "free_proxies.sources must be https JSON URLs on an allowlisted host",
+      );
+    }
+  }
+
+  const countries: string[] = [];
+  for (const rawCountry of raw.countries ?? defaults.countries) {
+    const code = rawCountry.trim().toUpperCase();
+    if (code === "") {
+      continue;
+    }
+    if (!/^[A-Z]{2}$/.test(code)) {
+      throw new ConfigError(
+        "free_proxies.countries must be two-letter country codes",
+      );
+    }
+    if (!countries.includes(code)) {
+      if (countries.length >= MAX_FREE_PROXY_COUNTRIES) {
+        throw new ConfigError(
+          `free_proxies.countries must contain at most ${MAX_FREE_PROXY_COUNTRIES} codes`,
+        );
+      }
+      countries.push(code);
+    }
+  }
+
+  const protocols: string[] = [];
+  for (const rawProtocol of raw.protocols ?? defaults.protocols) {
+    const scheme = rawProtocol.trim().toLowerCase();
+    if (scheme === "") {
+      continue;
+    }
+    if (!(FREE_PROXY_PROTOCOLS as readonly string[]).includes(scheme)) {
+      throw new ConfigError(
+        "free_proxies.protocols must be http, https, socks5, or socks5h",
+      );
+    }
+    if (!protocols.includes(scheme)) {
+      protocols.push(scheme);
+    }
+  }
+
+  const enabled = raw.enabled ?? defaults.enabled;
+  const refreshSeconds = raw.refresh_seconds ?? defaults.refresh_seconds;
+  const testTimeoutMs = raw.test_timeout_ms ?? defaults.test_timeout_ms;
+  const testConcurrency = raw.test_concurrency ?? defaults.test_concurrency;
+  const maxCandidates = raw.max_candidates ?? defaults.max_candidates;
+  const maxActive = raw.max_active ?? defaults.max_active;
+
+  if (refreshSeconds < 10 || refreshSeconds > 86400) {
+    throw new ConfigError(
+      "free_proxies.refresh_seconds must be between 10 and 86400",
+    );
+  }
+  if (testTimeoutMs < 100 || testTimeoutMs > 60000) {
+    throw new ConfigError(
+      "free_proxies.test_timeout_ms must be between 100 and 60000",
+    );
+  }
+  if (testConcurrency < 1 || testConcurrency > 200) {
+    throw new ConfigError(
+      "free_proxies.test_concurrency must be between 1 and 200",
+    );
+  }
+  if (maxCandidates < 1 || maxCandidates > 5000) {
+    throw new ConfigError(
+      "free_proxies.max_candidates must be between 1 and 5000",
+    );
+  }
+  if (maxActive < 1 || maxActive > 1000) {
+    throw new ConfigError("free_proxies.max_active must be between 1 and 1000");
+  }
+  if (maxActive > maxCandidates) {
+    throw new ConfigError(
+      "free_proxies.max_active must not exceed max_candidates",
+    );
+  }
+  if (enabled) {
+    if (sources.length === 0) {
+      throw new ConfigError(
+        "free_proxies.sources must contain at least one source URL when free_proxies is enabled",
+      );
+    }
+    if (protocols.length === 0) {
+      throw new ConfigError(
+        "free_proxies.protocols must contain at least one protocol when free_proxies is enabled",
+      );
+    }
+    if (countries.length === 0 && !sources.some((source) => !source.includes("{cc}"))) {
+      throw new ConfigError(
+        "free_proxies.countries must be set when free_proxies.sources only contains {cc} templates",
+      );
+    }
+  }
+
+  return {
+    enabled,
+    sources,
+    countries,
+    protocols,
+    refresh_seconds: refreshSeconds,
+    test_timeout_ms: testTimeoutMs,
+    test_concurrency: testConcurrency,
+    max_candidates: maxCandidates,
+    max_active: maxActive,
+  };
+}
+
+export function normalizeEgressConfig(config: Config): Config {
+  const proxies = trimList([...config.proxies]);
+  for (const proxy of proxies) {
+    if (proxy.toLowerCase() !== "direct") {
+      validateProxyScheme(proxy);
+    }
+  }
+  return {
+    ...config,
+    proxies,
+    free_proxies: normalizeFreeProxies(config.free_proxies),
+  };
 }
 
 export function normalizeConfig(config: Config, configPath = ""): Config {
@@ -66,6 +209,7 @@ export function normalizeConfig(config: Config, configPath = ""): Config {
   normalized.go_keys = trimList(normalized.go_keys);
   normalized.proxies = trimList(normalized.proxies);
   normalized.proxyfile = normalized.proxyfile.trim();
+  normalized.free_proxies = normalizeFreeProxies(normalized.free_proxies);
 
   const envServerKeys = getEnvClientKeys();
   for (const key of envServerKeys) {
@@ -206,7 +350,7 @@ export function normalizeConfig(config: Config, configPath = ""): Config {
     }
   }
   for (const proxy of normalized.proxies) {
-    if (proxy !== "direct") {
+    if (proxy.toLowerCase() !== "direct") {
       validateProxyScheme(proxy);
     }
   }

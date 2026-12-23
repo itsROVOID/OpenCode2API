@@ -1,5 +1,13 @@
+import http, { type ClientRequest, type IncomingMessage } from "node:http";
 import https, { type RequestOptions } from "node:https";
-import { isIP } from "node:net";
+import { isIP, type Socket } from "node:net";
+import tls from "node:tls";
+import { openProxyTunnel } from "./proxy-tunnel.js";
+import {
+  isDirectRoute,
+  type ProxyRoute,
+  type ProxyTarget,
+} from "./proxy-pool.js";
 
 // The exact cipher suite order the official OpenCode CLI (Bun / BoringSSL)
 // presents. The free-tier inference gate refuses any other TLS ClientHello
@@ -185,12 +193,168 @@ function requestOnce(
   });
 }
 
+function abortError(): Error {
+  const error = new Error("This operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function toNodeHttpsResponse(res: IncomingMessage): NodeHttpsResponse {
+  const responseHeaders = new Headers();
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        responseHeaders.append(name, entry);
+      }
+    } else if (value !== undefined) {
+      responseHeaders.append(name, value);
+    }
+  }
+  return {
+    status: res.statusCode ?? 0,
+    headers: responseHeaders,
+    stream: res as AsyncIterable<Uint8Array>,
+  };
+}
+
+function connectTargetTls(
+  tunnel: Socket,
+  servername: string,
+  signal: AbortSignal | undefined,
+): Promise<tls.TLSSocket> {
+  return new Promise((resolve, reject) => {
+    const secure = tls.connect({
+      socket: tunnel,
+      ...(isIP(servername) === 0 ? { servername } : {}),
+      ciphers: OPENCODE_TLS_CIPHERS,
+    });
+    const onSecure = (): void => {
+      cleanup();
+      resolve(secure);
+    };
+    const onError = (error: Error): void => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = (): void => {
+      cleanup();
+      reject(new Error("proxy tunnel closed during TLS handshake"));
+    };
+    const onAbort = (): void => {
+      cleanup();
+      secure.destroy();
+      reject(abortError());
+    };
+    const cleanup = (): void => {
+      secure.off("secureConnect", onSecure);
+      secure.off("error", onError);
+      secure.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    secure.once("secureConnect", onSecure);
+    secure.once("error", onError);
+    secure.once("close", onClose);
+  });
+}
+
+function requestViaProxy(
+  target: URL,
+  headers: Record<string, string>,
+  body: string,
+  proxy: ProxyTarget,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<NodeHttpsResponse> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let tunnel: Socket | undefined;
+    let secure: tls.TLSSocket | undefined;
+    let activeRequest: ClientRequest | undefined;
+
+    const cleanup = (): void => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const fail = (error: unknown): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      const failure = error instanceof Error ? error : new Error(String(error));
+      activeRequest?.destroy(failure);
+      secure?.destroy();
+      tunnel?.destroy();
+      reject(failure);
+    };
+    const onAbort = (): void => {
+      fail(abortError());
+    };
+
+    if (signal?.aborted === true) {
+      reject(abortError());
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const host = bareHostname(target.hostname);
+    const port = target.port === "" ? 443 : Number(target.port);
+    const outgoingHeaders: Record<string, string> = { ...headers };
+    if (outgoingHeaders.host === undefined) {
+      outgoingHeaders.host = target.host;
+    }
+
+    void (async () => {
+      try {
+        const opened = await openProxyTunnel(proxy, host, port, signal, timeoutMs);
+        tunnel = opened;
+        if (settled) {
+          opened.destroy();
+          return;
+        }
+        secure = await connectTargetTls(opened, host, signal);
+        if (settled) {
+          secure.destroy();
+          return;
+        }
+        const secureSocket = secure;
+        activeRequest = http.request(
+          {
+            hostname: target.hostname,
+            port,
+            path: `${target.pathname}${target.search}`,
+            method: "POST",
+            headers: outgoingHeaders,
+            agent: undefined,
+            createConnection: () => secureSocket,
+            ...(signal !== undefined ? { signal } : {}),
+          },
+          (res) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            cleanup();
+            resolve(toNodeHttpsResponse(res));
+          },
+        );
+        activeRequest.on("error", fail);
+        activeRequest.end(body);
+      } catch (error) {
+        fail(error);
+      }
+    })();
+  });
+}
+
 // sendHttpsWithOpenCodeCiphers performs the upstream POST over node:https with
 // the OpenCode CLI cipher list attached. Node's global fetch (undici) cannot
 // accept per-request TLS options, so the daemon uses this transport instead.
 // A non-empty edge pins the connection to the guard-selected IPv6 prefix. If
 // that edge is unreachable before connecting, the call falls back once to
 // normal hostname resolution; TLS, post-send, and caller-abort errors propagate.
+// A proxy route instead tunnels through the configured egress proxy and never
+// falls back to the host's direct address.
 export function sendHttpsWithOpenCodeCiphers(
   url: string,
   headers: Headers,
@@ -198,6 +362,7 @@ export function sendHttpsWithOpenCodeCiphers(
   signal?: AbortSignal,
   edge = "",
   edgeConnectTimeoutMs = EDGE_CONNECT_TIMEOUT_MS,
+  proxy?: ProxyRoute,
 ): Promise<NodeHttpsResponse> {
   const target = new URL(url);
   const outgoing: Record<string, string> = {};
@@ -206,6 +371,16 @@ export function sendHttpsWithOpenCodeCiphers(
   });
   if (!headers.has("content-length")) {
     outgoing["content-length"] = String(Buffer.byteLength(body));
+  }
+  if (proxy !== undefined && !isDirectRoute(proxy)) {
+    return requestViaProxy(
+      target,
+      outgoing,
+      body,
+      proxy,
+      signal,
+      edgeConnectTimeoutMs,
+    );
   }
   const edgeTarget = parseEdge(edge);
   if (edgeTarget === undefined) {
