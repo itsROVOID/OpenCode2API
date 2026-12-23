@@ -25,6 +25,33 @@ const PROXY_RETRY_MS = 15_000;
 // Proxy route attempts one catalog request makes before it fails.
 const PROXY_ATTEMPTS = 3;
 
+// A single proxy route attempt is abandoned after this long so one stalled free
+// proxy cannot consume the whole refresh budget.
+const PROXY_ATTEMPT_TIMEOUT_MS = 8_000;
+
+// linkedSignal aborts when the outer signal aborts or the attempt timeout
+// elapses, whichever comes first.
+function linkedSignal(
+  outer: AbortSignal,
+  timeoutMs: number,
+): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const onOuter = (): void => controller.abort();
+  if (outer.aborted) {
+    controller.abort();
+  } else {
+    outer.addEventListener("abort", onOuter, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      clearTimeout(timer);
+      outer.removeEventListener("abort", onOuter);
+    },
+  };
+}
+
 // CatalogRefreshResult reports the outcome of one refresh. The admin sync
 // endpoint surfaces a failure instead of claiming zero models were synced.
 export interface CatalogRefreshResult {
@@ -136,7 +163,7 @@ export class CatalogRefresher {
         };
       }
       this.gateway.catalog.markLive(config.models.refresh_seconds);
-      await this.refreshCapabilities();
+      await this.refreshCapabilities(synced);
       return { ok: true, synced };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -173,12 +200,13 @@ export class CatalogRefresher {
       if (route === undefined || isDirectRoute(route)) {
         throw new Error("no working proxy available for model catalog refresh");
       }
+      const attemptSignal = linkedSignal(signal, PROXY_ATTEMPT_TIMEOUT_MS);
       try {
         const response = await sendHttpsWithOpenCodeCiphers(
           url,
           headerBag,
           "",
-          signal,
+          attemptSignal.signal,
           "",
           undefined,
           route,
@@ -198,9 +226,15 @@ export class CatalogRefresher {
         return { status: response.status, text };
       } catch (error) {
         if (signal.aborted) {
-          throw error;
+          throw new Error("model catalog request timed out");
         }
-        lastError = error instanceof Error ? error : new Error(String(error));
+        lastError = attemptSignal.signal.aborted
+          ? new Error("proxy attempt timed out")
+          : error instanceof Error
+            ? error
+            : new Error(String(error));
+      } finally {
+        attemptSignal.dispose();
       }
     }
     throw lastError ?? new Error("model catalog refresh through proxy failed");
@@ -208,7 +242,7 @@ export class CatalogRefresher {
 
   // refreshCapabilities reads the upstream capability catalog. A failure is
   // logged only, because the model listings already carry the routes.
-  private async refreshCapabilities(): Promise<void> {
+  private async refreshCapabilities(synced: number): Promise<void> {
     try {
       const response = await this.request(CAPABILITIES_URL, {
         Accept: "application/json",
@@ -225,6 +259,7 @@ export class CatalogRefresher {
       this.gateway.catalog.applyCapabilities(capabilities);
       this.gateway.logger.info("model catalog refreshed", "models", {
         event: "catalog_refreshed",
+        models: synced,
       });
     } catch (error) {
       this.gateway.logger.warn("capability refresh failed", "models", {

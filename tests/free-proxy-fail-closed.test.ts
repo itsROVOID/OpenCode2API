@@ -77,7 +77,7 @@ describe("free proxy fail-closed egress", () => {
     }
   });
 
-  it("skips catalog and capability fetches while free proxies require egress", async () => {
+  it("fails the catalog refresh without direct egress when no proxy works", async () => {
     const cfg = cloneConfig(DEFAULT_CONFIG);
     cfg.free_proxies.enabled = true;
     cfg.zen_keys = ["sk-zen-test-1"];
