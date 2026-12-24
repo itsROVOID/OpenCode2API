@@ -148,6 +148,7 @@ export async function attemptOpenCodeAnonymous(
 export type AnonymousAttempt = typeof attemptOpenCodeAnonymous;
 
 const DEFAULT_PROXY_QUOTA_COOLDOWN_MS = 60_000;
+const DEFAULT_PROXY_TRANSPORT_COOLDOWN_MS = 30_000;
 
 // runAnonymousLane walks ordered OpenCode anonymous candidates across any
 // protocol with circuit-breaker ordering and guard edge rotation.
@@ -244,7 +245,6 @@ export async function runAnonymousLane(params: {
   let attempts = 0;
   let nonQuotaRotations = 0;
   const failedCandidates = new Set<string>();
-  let loggedFailure = false;
 
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
@@ -306,9 +306,11 @@ export async function runAnonymousLane(params: {
       status === 0;
     let recordedCooldownMs = 0;
     const proxyQuotaFailure = quotaHit && proxyRoute !== undefined;
+    const proxyTransportFailure = !quotaHit && status === 0 && proxyRoute !== undefined;
+    const proxyScopedFailure = proxyQuotaFailure || proxyTransportFailure;
     if (
       shouldCooldown &&
-      (proxyQuotaFailure || !failedCandidates.has(candidate.id))
+      (proxyScopedFailure || !failedCandidates.has(candidate.id))
     ) {
       if (proxyQuotaFailure) {
         // Free-proxy quota walls are keyed to the proxy's egress IP, not to the
@@ -323,38 +325,41 @@ export async function runAnonymousLane(params: {
           MAX_COOLDOWN_MS,
         );
         params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
+      } else if (proxyTransportFailure) {
+        // Proxy connect timeouts, resets, and tunnel failures belong to the
+        // proxy route rather than the shared upstream candidate.
+        recordedCooldownMs = DEFAULT_PROXY_TRANSPORT_COOLDOWN_MS;
+        params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
       } else {
         failedCandidates.add(candidate.id);
         params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
         recordedCooldownMs = params.breaker.remainingMs(candidate.id);
       }
     }
-    if (!loggedFailure) {
-      loggedFailure = true;
-      params.logger?.warn("anonymous upstream attempt failed", "upstream", {
-        event: "anonymous_attempt_failed",
-        request_id: params.requestID,
-        model: params.model,
-        candidate: candidate.baseURL,
-        edge: lane.edge,
-        proxy: route?.label ?? "",
-        status,
-        quota_wall: quotaHit,
-        retry_after_ms: parseRateLimitDelayMs(
-          updatedResult.response?.headers,
-          errorBody,
-        ),
-        cooldown_ms: recordedCooldownMs,
-        error: updatedResult.error?.message,
-        body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300),
-      });
-    }
-    if (quotaHit && proxyRoute !== undefined) {
+    params.logger?.warn("anonymous upstream attempt failed", "upstream", {
+      event: "anonymous_attempt_failed",
+      request_id: params.requestID,
+      attempt: hopAttempt,
+      model: params.model,
+      candidate: candidate.baseURL,
+      edge: lane.edge,
+      proxy: route?.label ?? "",
+      status,
+      quota_wall: quotaHit,
+      retry_after_ms: parseRateLimitDelayMs(
+        updatedResult.response?.headers,
+        errorBody,
+      ),
+      cooldown_ms: recordedCooldownMs,
+      error: updatedResult.error?.message,
+      body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300),
+    });
+    if (proxyScopedFailure) {
       const exhausted =
         params.proxies.usableCount() === 0 && !params.proxies.allowsDirect();
       if (exhausted) {
-        // End the guard loop without signalling another quota hop: every
-        // available proxy has been burned for this request.
+        // End the guard loop without signalling another hop: every available
+        // proxy has been cooled for this request.
         return {
           status: 503,
           bodyPreview: "",
@@ -362,15 +367,16 @@ export async function runAnonymousLane(params: {
         };
       }
     }
-    // Only a quota wall warrants the full fresh-/64 hop budget and blacklists
-    // the current edge. Non-quota retryable errors (e.g. 400 context length)
-    // may rotate through each candidate once without burning pool prefixes.
+    // Only a quota wall warrants burning the current edge. Non-quota retryable
+    // errors (e.g. 400 context length) may rotate through each candidate once
+    // without burning pool prefixes; proxy transport failures rotate while
+    // healthy proxy routes remain (bounded by maxHops).
     let rotateNonQuota = false;
-    if (!quotaHit && (shouldCooldown || status === 400)) {
+    if (!quotaHit && !proxyTransportFailure && (shouldCooldown || status === 400)) {
       nonQuotaRotations += 1;
       rotateNonQuota = nonQuotaRotations < Math.max(1, attemptList.length);
     }
-    const hop = quotaHit || rotateNonQuota;
+    const hop = quotaHit || proxyTransportFailure || rotateNonQuota;
     return {
       status: hop ? 429 : status,
       bodyPreview: hop ? (quotaHit ? errorBody || "QuotaExceeded" : errorBody) : errorBody,

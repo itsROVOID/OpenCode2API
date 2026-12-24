@@ -100,6 +100,15 @@ export async function handleCompletion(
     if (outcome === undefined) {
       status = 502;
       meta.outcome = "upstream_error";
+      gateway.logger.warn("all upstream attempts failed", "upstream", {
+        event: "request_failed",
+        request_id: meta.request,
+        model,
+        attempts: meta.attempts,
+        tier: meta.tier,
+        channel: meta.channel,
+        anonymous: meta.anonymous,
+      });
       writeError(
         response,
         protocol,

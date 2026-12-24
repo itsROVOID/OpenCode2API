@@ -9,6 +9,7 @@ import { CandidateCircuitBreaker } from "../src/unlimited/rate-limit.js";
 import { UnlimitedGuard } from "../src/unlimited/guard.js";
 import { createLaneIdentity } from "../src/unlimited/lane.js";
 import { Metrics } from "../src/telemetry/metrics.js";
+import type { Logger } from "../src/telemetry/logger.js";
 import type { AttemptOutcome } from "../src/proxy/attempt-helpers.js";
 import type { UpstreamResponse } from "../src/proxy/upstream-client.js";
 
@@ -56,11 +57,36 @@ async function readText(res: UpstreamResponse | undefined): Promise<string> {
   return text;
 }
 
+function attemptError(message: string): AttemptOutcome {
+  return {
+    response: undefined,
+    error: new Error(message),
+    attempts: 1,
+    records: [],
+    alias: "",
+    shaped: false,
+  };
+}
+
+function captureLogger(): { logger: Logger; warnings: Array<{ message: string; fields?: Record<string, unknown> }> } {
+  const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  const logger = {
+    info() {},
+    debug() {},
+    error() {},
+    warn(message: string, _component?: string, fields?: Record<string, unknown>) {
+      warnings.push({ message, ...(fields !== undefined ? { fields } : {}) });
+    },
+  } as unknown as Logger;
+  return { logger, warnings };
+}
+
 function run(
   pool: ProxyPool,
   breaker: CandidateCircuitBreaker,
   attempt: AnonymousAttempt,
   requestID: string,
+  logger?: Logger,
 ): Promise<AttemptOutcome> {
   return runAnonymousLane({
     guard: new UnlimitedGuard(),
@@ -71,6 +97,7 @@ function run(
       anonymous: "https://opencode.ai/inference",
     },
     metrics: new Metrics(),
+    logger,
     timeoutSeconds: 5,
     protocol: "chat",
     body: JSON.stringify({
@@ -182,5 +209,81 @@ describe("anonymous lane proxy quota rotation", () => {
 
     assert.equal(recovered.response?.status, 200);
     assert.deepEqual(recoveryCalls, [p3.label]);
+  });
+
+  it("cools dead proxies on transport errors without poisoning the lane and rotates past more than two failures", async () => {
+    const p1 = target("http://dead1.example:8080");
+    const p2 = target("http://dead2.example:8080");
+    const p3 = target("http://dead3.example:8080");
+    const p4 = target("http://good4.example:8080");
+    const pool = new ProxyPool([], { requireProxy: true });
+    pool.setDynamicTargets([p1, p2, p3, p4]);
+    const breaker = new CandidateCircuitBreaker();
+    const { logger, warnings } = captureLogger();
+    const calls: string[] = [];
+    const attempt: AnonymousAttempt = async (...args) => {
+      const proxy = args[9];
+      const label = proxy?.label ?? "direct";
+      calls.push(label);
+      if (label === p4.label) {
+        return attemptReturning(response(200, '{"id":"chatcmpl_ok","choices":[]}'));
+      }
+      return attemptError(`proxy ${label} connect timed out`);
+    };
+
+    const result = await run(pool, breaker, attempt, "req_proxy_transport_rotate", logger);
+
+    assert.equal(result.response?.status, 200);
+    assert.deepEqual(calls.slice(0, 3).sort(), [p1.label, p2.label, p3.label].sort());
+    assert.equal(calls[3], p4.label);
+    assert.equal(
+      breaker.isCooling(CANDIDATE_ID),
+      false,
+      "a proxy transport timeout must not cool the shared lane candidate",
+    );
+    assert.equal(
+      warnings.length,
+      3,
+      "every failed proxy attempt must be logged, not only the first",
+    );
+    assert.deepEqual(
+      warnings.map((w) => w.fields?.proxy),
+      calls.slice(0, 3),
+    );
+
+    const nextCalls: string[] = [];
+    const nextAttempt: AnonymousAttempt = async (...args) => {
+      const proxy = args[9];
+      nextCalls.push(proxy?.label ?? "direct");
+      return attemptReturning(response(200, '{"id":"chatcmpl_ok","choices":[]}'));
+    };
+    const second = await run(pool, breaker, nextAttempt, "req_proxy_transport_next", logger);
+    assert.equal(second.response?.status, 200);
+    assert.deepEqual(nextCalls, [p4.label], "next request must skip cooled dead proxies");
+  });
+
+  it("stops after exhausting all proxies on transport errors without repeating dead routes", async () => {
+    const p1 = target("http://dead1.example:8080");
+    const p2 = target("http://dead2.example:8080");
+    const p3 = target("http://dead3.example:8080");
+    const pool = new ProxyPool([], { requireProxy: true });
+    pool.setDynamicTargets([p1, p2, p3]);
+    const breaker = new CandidateCircuitBreaker();
+    const { logger, warnings } = captureLogger();
+    const calls: string[] = [];
+    const attempt: AnonymousAttempt = async (...args) => {
+      const proxy = args[9];
+      const label = proxy?.label ?? "direct";
+      calls.push(label);
+      return attemptError(`proxy ${label} connect timed out`);
+    };
+
+    const result = await run(pool, breaker, attempt, "req_proxy_transport_exhausted", logger);
+
+    assert.equal(result.response, undefined);
+    assert.deepEqual([...calls].sort(), [p1.label, p2.label, p3.label].sort());
+    assert.equal(calls.length, 3);
+    assert.equal(breaker.isCooling(CANDIDATE_ID), false);
+    assert.equal(warnings.length, 3);
   });
 });

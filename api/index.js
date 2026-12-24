@@ -7087,6 +7087,7 @@ async function attemptOpenCodeAnonymous(metrics, timeoutSeconds, baseURL, protoc
   };
 }
 var DEFAULT_PROXY_QUOTA_COOLDOWN_MS = 6e4;
+var DEFAULT_PROXY_TRANSPORT_COOLDOWN_MS = 3e4;
 async function runAnonymousLane(params) {
   const records = [];
   const unavailable = unavailableProxyOutcome(params.proxies);
@@ -7158,7 +7159,6 @@ async function runAnonymousLane(params) {
   let attempts = 0;
   let nonQuotaRotations = 0;
   const failedCandidates = /* @__PURE__ */ new Set();
-  let loggedFailure = false;
   const guarded = await params.guard.executeWithGuard(async (lane, hopAttempt) => {
     const activeIDs = hopAttempt === 1 ? params.ids : lane.ids;
     const candidate = attemptList.length > 0 ? attemptList[(hopAttempt - 1) % attemptList.length] : void 0;
@@ -7204,7 +7204,9 @@ async function runAnonymousLane(params) {
     const shouldCooldown = quotaHit || status === 401 || status === 403 || status === 404 || status >= 500 || status === 0;
     let recordedCooldownMs = 0;
     const proxyQuotaFailure = quotaHit && proxyRoute !== void 0;
-    if (shouldCooldown && (proxyQuotaFailure || !failedCandidates.has(candidate.id))) {
+    const proxyTransportFailure = !quotaHit && status === 0 && proxyRoute !== void 0;
+    const proxyScopedFailure = proxyQuotaFailure || proxyTransportFailure;
+    if (shouldCooldown && (proxyScopedFailure || !failedCandidates.has(candidate.id))) {
       if (proxyQuotaFailure) {
         const requestedMs = parseRateLimitDelayMs(
           updatedResult.response?.headers,
@@ -7215,33 +7217,34 @@ async function runAnonymousLane(params) {
           MAX_COOLDOWN_MS
         );
         params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
+      } else if (proxyTransportFailure) {
+        recordedCooldownMs = DEFAULT_PROXY_TRANSPORT_COOLDOWN_MS;
+        params.proxies.markQuotaBurned(proxyRoute, recordedCooldownMs);
       } else {
         failedCandidates.add(candidate.id);
         params.breaker.recordFailure(candidate.id, status, updatedResult.response?.headers, errorBody);
         recordedCooldownMs = params.breaker.remainingMs(candidate.id);
       }
     }
-    if (!loggedFailure) {
-      loggedFailure = true;
-      params.logger?.warn("anonymous upstream attempt failed", "upstream", {
-        event: "anonymous_attempt_failed",
-        request_id: params.requestID,
-        model: params.model,
-        candidate: candidate.baseURL,
-        edge: lane.edge,
-        proxy: route?.label ?? "",
-        status,
-        quota_wall: quotaHit,
-        retry_after_ms: parseRateLimitDelayMs(
-          updatedResult.response?.headers,
-          errorBody
-        ),
-        cooldown_ms: recordedCooldownMs,
-        error: updatedResult.error?.message,
-        body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300)
-      });
-    }
-    if (quotaHit && proxyRoute !== void 0) {
+    params.logger?.warn("anonymous upstream attempt failed", "upstream", {
+      event: "anonymous_attempt_failed",
+      request_id: params.requestID,
+      attempt: hopAttempt,
+      model: params.model,
+      candidate: candidate.baseURL,
+      edge: lane.edge,
+      proxy: route?.label ?? "",
+      status,
+      quota_wall: quotaHit,
+      retry_after_ms: parseRateLimitDelayMs(
+        updatedResult.response?.headers,
+        errorBody
+      ),
+      cooldown_ms: recordedCooldownMs,
+      error: updatedResult.error?.message,
+      body_preview: errorBody.replace(/\s+/g, " ").slice(0, 300)
+    });
+    if (proxyScopedFailure) {
       const exhausted = params.proxies.usableCount() === 0 && !params.proxies.allowsDirect();
       if (exhausted) {
         return {
@@ -7252,11 +7255,11 @@ async function runAnonymousLane(params) {
       }
     }
     let rotateNonQuota = false;
-    if (!quotaHit && (shouldCooldown || status === 400)) {
+    if (!quotaHit && !proxyTransportFailure && (shouldCooldown || status === 400)) {
       nonQuotaRotations += 1;
       rotateNonQuota = nonQuotaRotations < Math.max(1, attemptList.length);
     }
-    const hop = quotaHit || rotateNonQuota;
+    const hop = quotaHit || proxyTransportFailure || rotateNonQuota;
     return {
       status: hop ? 429 : status,
       bodyPreview: hop ? quotaHit ? errorBody || "QuotaExceeded" : errorBody : errorBody,
@@ -10124,6 +10127,15 @@ async function handleCompletion(gateway, protocol, body, headers, response, scop
     if (outcome === void 0) {
       status = 502;
       meta.outcome = "upstream_error";
+      gateway.logger.warn("all upstream attempts failed", "upstream", {
+        event: "request_failed",
+        request_id: meta.request,
+        model,
+        attempts: meta.attempts,
+        tier: meta.tier,
+        channel: meta.channel,
+        anonymous: meta.anonymous
+      });
       writeError(
         response,
         protocol,
